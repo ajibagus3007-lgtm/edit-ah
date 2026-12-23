@@ -37,6 +37,7 @@ import {
 } from "../api/engineClient";
 import { LeftTab, useEditorStore } from "../store/useEditorStore";
 import { CaptionPanel } from "./CaptionPanel";
+import { CloudAccountCard } from "./CloudAccountCard";
 import { CreativeFxPanel } from "./CreativeFxPanel";
 import { RoughCutPanel } from "./RoughCutPanel";
 
@@ -937,6 +938,8 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
                 </p>
               )}
             </div>
+
+            <CloudAccountCard />
 
             <a
               href="/motion-studio/index.html"

@@ -6,15 +6,20 @@
   "workspaces": [
     "packages/core",
     "packages/engine",
-    "apps/desktop"
+    "packages/cloud",
+    "apps/desktop",
+    "apps/web"
   ],
   "scripts": {
     "dev:engine": "npm --workspace=@editah/engine run dev",
+    "dev:cloud": "npm --workspace=@editah/cloud run dev",
     "dev:desktop": "npm --workspace=@editah/desktop run dev",
-    "build": "npm --workspace=@editah/core run build && npm --workspace=@editah/engine run build && npm --workspace=@editah/desktop run build",
+    "dev:web": "npm --workspace=@editah/web run dev",
+    "build": "npm --workspace=@editah/core run build && npm --workspace=@editah/engine run build && npm --workspace=@editah/cloud run build && npm --workspace=@editah/desktop run build && npm --workspace=@editah/web run build",
     "start": "npm --workspace=@editah/engine run start",
+    "start:cloud": "npm --workspace=@editah/cloud run start",
     "start:lan": "powershell -NoProfile -Command \"$env:EDITAH_LAN='1'; node packages/engine/dist/server.js\"",
-    "typecheck": "npm --workspace=@editah/core run typecheck && npm --workspace=@editah/engine run typecheck && npm --workspace=@editah/desktop run typecheck",
+    "typecheck": "npm --workspace=@editah/core run typecheck && npm --workspace=@editah/engine run typecheck && npm --workspace=@editah/cloud run typecheck && npm --workspace=@editah/desktop run typecheck && npm --workspace=@editah/web run typecheck",
     "test": "vitest run",
     "release:check": "npm run typecheck && npm run build && npm test"
   },

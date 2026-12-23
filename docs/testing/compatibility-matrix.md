@@ -50,4 +50,5 @@ Pengujian: 1 klip 60 detik `720p 30fps` + Pro Audio Rack (`clear-talking-head`) 
 | **Windows Desktop (Intel i5-7300U, 16 GB)** | **Teruji penuh** | `release:check` `16/16` file (`42/42` tes), Gate 0 60s lulus, Standalone `.exe` smoke-test lolos tanpa Node/FFmpeg di `PATH`. |
 | **Windows PC Lain (Gen 6 / Gen 10+ / AMD)** | **Belum diuji fisik** | Butuh pengujian manual di perangkat berbeda saat Fase 2/3. |
 | **Android Native Offline (Kotlin + Jetpack Media3 `1.4.1`)** | **CI Test & Build Lolos** | `EditAh-Mobile-v2.0-Offline.apk` (`6.55 MB`, `0x504B`, `testDebugUnitTest assembleDebug` lulus di run `51345678365`). Uji fisik thermal/MediaCodec di HP Android 11–13 masih perlu dilakukan manual. |
-| **Web Companion (macOS / iOS Safari)** | **Belum dimulai** | Menunggu Gate 7 sesuai ADR-001. |
+| **Web Companion PWA (`@editah/web`, macOS / iOS / Browser)** | **Build & Unit Test Lolos** | Built `1.24s` (`81.45 kB` gzip JS), `.editah` PKZIP browser round-trip + placeholder guard lulus (`2/2` tes). Uji fisik Safari macOS/iOS masih perlu dilakukan manual. |
+| **Cloud Service (`@editah/cloud`, Gate 6)** | **Integration Test Lolos** | Zero-dependency HTTP service lulus `3/3` integration test (auth, HMAC webhook, ADR-010 block, consent, quota, honest `503`, retention purge, chunked sync + conflict copy). Produksi publik butuh TLS + DB/object storage + DPA provider. |

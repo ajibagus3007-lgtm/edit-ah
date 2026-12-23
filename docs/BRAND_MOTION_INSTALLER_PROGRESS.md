@@ -42,7 +42,17 @@
   - GitHub Actions run `51345678365` (`29464fe`, `testDebugUnitTest assembleDebug`) lulus pada percobaan pertama.
   - APK terunduh & terverifikasi: `dist/installers/EditAh-Mobile-v2.0-Offline.apk` (`6,866,013 bytes` / `6.55 MB`, header `0x504B`, `AndroidManifest.xml`, `classes.dex`–`classes4.dex`, adaptive icon Opsi 1).
   - Release: `https://github.com/ajibagus3007-lgtm/edit-ah/releases/tag/mobile-v2.0.5`.
-- [ ] **Manual Ajie (Gate 2 / Fase 3 / Uji HP Fisik):** Pilot 5 kreator + rekam dataset WER Bahasa Indonesia + uji `EditAh-Mobile-v2.0-Offline.apk` di HP Android fisik + ganti FFmpeg GPL -> LGPL & pasang Code Signing sebelum rilis komersial.
+- [x] **Gate 6 (`@editah/cloud` — Auth, Entitlement Free/Plus, Managed AI Gateway, Consent, Retention & Cloud Sync):**
+  - ADR baru: `docs/architecture/ADR-010-012-gate6-gate7.md`.
+  - Package zero-dependency `packages/cloud/`: `scrypt` + `timingSafeEqual` auth & token revocation, Free/Plus entitlement server-authoritative + HMAC billing webhook, blokir API key provider dari client (`USER_API_KEY_FORBIDDEN`), consent eksplisit, kuota bulanan, honest `503 AI_PROVIDER_NOT_CONFIGURED`, retention purge + delete account cascade, chunked resumable `.editah` sync + Range download + **conflict copy** anti-overwrite (`packages/cloud/tests/cloud-service.test.ts` `3/3` lulus).
+  - UI Desktop opsional: `apps/desktop/src/components/CloudAccountCard.tsx` (tab `Set`, tanpa kolom API key; editing offline 100% independen).
+- [x] **Gate 7 (`@editah/web` — Web Companion PWA untuk macOS/iOS):**
+  - Workspace standalone `apps/web/` (Vite built `1.24s`, `81.45 kB` gzip JS, PWA manifest + `sw.js`).
+  - Deteksi kapabilitas runtime (`WebGL2`, `WebGPU`, `WebCodecs`, `OPFS`, `IndexedDB`, estimasi kuota), parser/builder `.editah` PKZIP murni browser + guard path traversal & 25 MB, penyimpanan draft OPFS/IndexedDB, `WebGl2Canvas` (fallback Canvas2D), edit judul/caption/overlay/trim dasar, dan panel **Placeholder Efek Desktop** menjaga unknown fields utuh (`apps/web/tests/web-companion.test.ts` `2/2` lulus).
+- [ ] **Manual Ajie (Uji Fisik, Provider & Legal Sebelum Rilis Publik):**
+  - Pilot 5 kreator Windows (`docs/testing/USABILITY_PILOT_5_USERS.md`) + rekam dataset WER Bahasa Indonesia.
+  - Uji fisik `EditAh-Mobile-v2.0-Offline.apk` di HP Android & uji `apps/web` di Safari macOS/iOS.
+  - Ganti FFmpeg GPL -> LGPL, pasang Code Signing Windows + keystore release Play Store, dan sambungkan HTTPS/TLS + DB/S3 + provider AI + payment gateway ke `@editah/cloud`.
 
 ## Resume Instructions
-Seluruh kode **Fase 0 + Task 1A–1E + Harness Fase 2 + Android Native Offline MVP (Gate 5)** sudah selesai, terverifikasi, dan tersinkron ke GitHub. Langkah berikutnya (jika lanjut coding) adalah **Gate 7 (Web Companion macOS/iOS)** atau **Gate 6 (Backend Auth/Managed AI Gateway/Sync)** setelah pilot 5 kreator selesai.
+Seluruh cakupan kode **PRD v2.1 (Fase 0, Task 1A–1E, Harness Fase 2, Gate 5 Android Native Offline, Gate 6 Cloud Service, Gate 7 Web Companion)** sudah selesai dan lulus `release:check` (`5/5` workspace, `18/18` file tes, `47/47` tes). Perubahan Gate 6 & Gate 7 belum di-commit.
