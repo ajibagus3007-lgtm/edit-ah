@@ -10,3 +10,4 @@ apps/mobile-android/local.properties
 *.log
 .env*
 .antislop-pixel/
+packaging/motion/bin/

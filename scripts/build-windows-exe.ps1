@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $env:Path = "C:\Program Files\nodejs;C:\Program Files\Git\cmd;$env:Path"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -57,25 +57,18 @@ if (Test-Path (Join-Path $Root "assets\motion")) {
 }
 
 # Smoke test staged payload directly from $StageApp before zipping
-Write-Output "[2b/3] Smoke testing staged payload on http://127.0.0.1:4174..."
-try {
-  $existing = Invoke-RestMethod "http://127.0.0.1:4174/api/health" -TimeoutSec 1 -ErrorAction Stop
-  if ($existing) {
-    throw "Port 4174 is already in use. Stop the running EditAh server first."
-  }
-} catch {
-  if ($_.Exception.Message -like "Port 4174 is already in use*") {
-    throw
-  }
-}
-
+Write-Output "[2b/3] Smoke testing staged payload on http://127.0.0.1:4199..."
+$SmokePort = 4199
+$prevPort = $env:PORT
+$env:PORT = "$SmokePort"
 $smokeProc = Start-Process -FilePath "node" -ArgumentList "packages\engine\dist\server.js" -WorkingDirectory $StageApp -PassThru -WindowStyle Hidden
+$env:PORT = $prevPort
 try {
   $healthy = $false
   for ($i = 0; $i -lt 32; $i++) {
     Start-Sleep -Milliseconds 250
     try {
-      $h = Invoke-RestMethod "http://127.0.0.1:4174/api/health" -TimeoutSec 1 -ErrorAction Stop
+      $h = Invoke-RestMethod "http://127.0.0.1:$SmokePort/api/health" -TimeoutSec 1 -ErrorAction Stop
       if ($h.ok) { $healthy = $true; break }
     } catch {}
   }
@@ -83,7 +76,7 @@ try {
     throw "Staged payload smoke test failed: /api/health did not respond ok within 8 seconds."
   }
   foreach ($route in @("/", "/motion-studio/index.html")) {
-    $resp = Invoke-WebRequest -Uri ("http://127.0.0.1:4174" + $route) -UseBasicParsing -TimeoutSec 3
+    $resp = Invoke-WebRequest -Uri ("http://127.0.0.1:" + $SmokePort + $route) -UseBasicParsing -TimeoutSec 3
     if ($resp.StatusCode -ne 200) {
       throw ("Staged payload smoke test failed: " + $route + " returned HTTP " + $resp.StatusCode)
     }
@@ -131,3 +124,4 @@ foreach ($bin in @($ExeOut, $SetupExe)) {
   Write-Output ("VERIFIED: " + (Split-Path -Leaf $bin) + " | " + $bytes.Length + " bytes | header=0x" + $mz)
 }
 Write-Output ("PAYLOAD_ZIP: " + $ZipSize + " bytes (embedded inside EditAh-Setup-v1.0.exe)")
+
