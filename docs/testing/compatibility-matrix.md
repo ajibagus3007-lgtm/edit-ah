@@ -49,5 +49,5 @@ Pengujian: 1 klip 60 detik `720p 30fps` + Pro Audio Rack (`clear-talking-head`) 
 | :--- | :--- | :--- |
 | **Windows Desktop (Intel i5-7300U, 16 GB)** | **Teruji penuh** | `release:check` `16/16` file (`42/42` tes), Gate 0 60s lulus, Standalone `.exe` smoke-test lolos tanpa Node/FFmpeg di `PATH`. |
 | **Windows PC Lain (Gen 6 / Gen 10+ / AMD)** | **Belum diuji fisik** | Butuh pengujian manual di perangkat berbeda saat Fase 2/3. |
-| **Android (APK LAN Companion)** | **CI Build Lolos** | APK `3.2 MB` terverifikasi; **Native offline (Kotlin + Media3/MediaCodec)** menunggu Gate 5. |
+| **Android Native Offline (Kotlin + Jetpack Media3 `1.4.1`)** | **CI Test & Build Lolos** | `EditAh-Mobile-v2.0-Offline.apk` (`6.55 MB`, `0x504B`, `testDebugUnitTest assembleDebug` lulus di run `51345678365`). Uji fisik thermal/MediaCodec di HP Android 11–13 masih perlu dilakukan manual. |
 | **Web Companion (macOS / iOS Safari)** | **Belum dimulai** | Menunggu Gate 7 sesuai ADR-001. |

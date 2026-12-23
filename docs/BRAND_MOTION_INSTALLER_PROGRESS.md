@@ -37,7 +37,12 @@
   - Gate 0 60s export (`h264_qsv`, Pro Audio Rack `-14 LUFS`, 1 Text Overlay): **`27.56s` (`2.18x` realtime)**, `24.70 MB`, **A/V sync drift `0 ms` (`0 frames @ 30fps`)**, loudness `-14.0 LUFS` / true peak `-12.6 dBTP`, RSS `69.9 -> 67.6 MB`.
   - Whisper TTS baseline (`tiny-q5_1`): `2,267 ms`, WER `0%` (synthetic English TTS saja; corpus suara manusia Indonesia tetap perlu direkam).
   - Dokumentasi: `docs/testing/compatibility-matrix.md` & `docs/testing/USABILITY_PILOT_5_USERS.md`.
-- [ ] **Manual Ajie (Gate 2 -> Fase 3):** Jalankan Usability Pilot 5 kreator + rekam dataset suara manusia Bahasa Indonesia untuk WER aktual + ganti FFmpeg GPL -> LGPL & pasang Code Signing sebelum rilis komersial.
+- [x] **Gate 5 (Android Native Offline MVP — Kotlin + Jetpack Media3 `ExoPlayer` & `Transformer`):**
+  - Upgrade penuh `apps/mobile-android/` ke Kotlin (`TimelineModel.kt` + JVM unit test `TimelineModelTest.kt`, `DeviceCapabilityProbe.kt`, `OfflineExporter.kt` dengan Media3 `Transformer` + atomic temp output + `BitmapOverlay` + `MediaStore` Gallery save, `MainActivity.kt` dengan mode **Editor Offline** + **LAN Companion**).
+  - GitHub Actions run `51345678365` (`29464fe`, `testDebugUnitTest assembleDebug`) lulus pada percobaan pertama.
+  - APK terunduh & terverifikasi: `dist/installers/EditAh-Mobile-v2.0-Offline.apk` (`6,866,013 bytes` / `6.55 MB`, header `0x504B`, `AndroidManifest.xml`, `classes.dex`–`classes4.dex`, adaptive icon Opsi 1).
+  - Release: `https://github.com/ajibagus3007-lgtm/edit-ah/releases/tag/mobile-v2.0.5`.
+- [ ] **Manual Ajie (Gate 2 / Fase 3 / Uji HP Fisik):** Pilot 5 kreator + rekam dataset WER Bahasa Indonesia + uji `EditAh-Mobile-v2.0-Offline.apk` di HP Android fisik + ganti FFmpeg GPL -> LGPL & pasang Code Signing sebelum rilis komersial.
 
 ## Resume Instructions
-Seluruh kode **Fase 0 + Task 1A–1E + Harness Fase 2** selesai dan terverifikasi (`release:check` `16/16` file, `42/42` tes; tidak ada perubahan TS pada Task 1E/Fase 2). Siap masuk pilot 5 kreator atau lanjut ke **Fase 4 / Gate 5 (Android Native Offline Kotlin + Media3/MediaCodec)**. Semua perubahan Fase 0 sampai Fase 2 belum di-commit.
+Seluruh kode **Fase 0 + Task 1A–1E + Harness Fase 2 + Android Native Offline MVP (Gate 5)** sudah selesai, terverifikasi, dan tersinkron ke GitHub. Langkah berikutnya (jika lanjut coding) adalah **Gate 7 (Web Companion macOS/iOS)** atau **Gate 6 (Backend Auth/Managed AI Gateway/Sync)** setelah pilot 5 kreator selesai.
