@@ -33,11 +33,11 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build Debug APK
+      - name: Run Unit Tests & Build Debug APK
         shell: bash
         run: |
           set -o pipefail
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+          gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Report build errors as annotations
         if: failure()
@@ -50,19 +50,19 @@ jobs:
           fi
 
       - name: Rename APK Artifact
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/EditAh-Mobile-v1.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/EditAh-Mobile-v2.0-Offline.apk
 
-      - name: Upload EditAh-Mobile-v1.0.apk
+      - name: Upload EditAh-Mobile-v2.0-Offline.apk
         uses: actions/upload-artifact@v4
         with:
-          name: EditAh-Mobile-v1.0-APK
-          path: apps/mobile-android/app/build/outputs/apk/debug/EditAh-Mobile-v1.0.apk
+          name: EditAh-Mobile-v2.0-Offline-APK
+          path: apps/mobile-android/app/build/outputs/apk/debug/EditAh-Mobile-v2.0-Offline.apk
           retention-days: 30
 
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: mobile-v1.0.${{ github.run_number }}
-          name: EditAh! Mobile v1.0 (build ${{ github.run_number }})
-          files: apps/mobile-android/app/build/outputs/apk/debug/EditAh-Mobile-v1.0.apk
+          tag_name: mobile-v2.0.${{ github.run_number }}
+          name: EditAh! Mobile v2.0 Offline (build ${{ github.run_number }})
+          files: apps/mobile-android/app/build/outputs/apk/debug/EditAh-Mobile-v2.0-Offline.apk
           prerelease: true
