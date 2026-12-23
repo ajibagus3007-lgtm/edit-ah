@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 168" fill="none" role="img" aria-label="EditAh! Logo Reversed">
+  <g transform="translate(8,12) scale(0.28125)">
+    <rect width="512" height="512" rx="116" fill="#FF6B1A"/>
+    <path d="M168 188C168 140 130 120 100 136C72 152 68 192 92 214C106 227 124 224 128 210" stroke="#FFFDF9" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M162 152H268" stroke="#FFFDF9" stroke-width="58" stroke-linecap="round"/>
+    <path d="M162 152V358" stroke="#FFFDF9" stroke-width="58" stroke-linecap="round"/>
+    <path d="M162 254H242" stroke="#FFFDF9" stroke-width="52" stroke-linecap="round"/>
+    <path d="M162 358H274" stroke="#FFFDF9" stroke-width="58" stroke-linecap="round"/>
+    <path d="M324 176L434 240C448 248 448 268 434 276L324 340C310 348 292 338 292 322V194C292 178 310 168 324 176Z" fill="#FFFDF9"/>
+  </g>
+  <text x="176" y="108" fill="#FFFDF9" font-family="'Fredoka', 'Nunito', 'Arial Rounded MT Bold', 'Segoe UI', sans-serif" font-size="94" font-weight="700" letter-spacing="-2.5">EditAh</text>
+  <path d="M378 122C412 146 462 146 492 121" stroke="#FF6B1A" stroke-width="11" stroke-linecap="round"/>
+  <g transform="translate(498,32) rotate(7 20 44)">
+    <path d="M6 12C6 6 11 1 17 1H27C33 1 38 6 38 12L32 54C31.3 59 27 62.5 22 62.5H21C16 62.5 11.7 59 11 54L6 12Z" fill="#FF6B1A"/>
+    <circle cx="21" cy="79" r="10.5" fill="#FFFDF9"/>
+  </g>
+</svg>

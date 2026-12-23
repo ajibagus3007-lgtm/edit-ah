@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="EditAh! Reversed App Icon">
+  <rect width="512" height="512" rx="116" fill="#111318"/>
+  <path d="M168 188C168 140 130 120 100 136C72 152 68 192 92 214C106 227 124 224 128 210" stroke="#FF6B1A" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M162 152H268" stroke="#FFFDF9" stroke-width="58" stroke-linecap="round"/>
+  <path d="M162 152V358" stroke="#FFFDF9" stroke-width="58" stroke-linecap="round"/>
+  <path d="M162 254H242" stroke="#FFFDF9" stroke-width="52" stroke-linecap="round"/>
+  <path d="M162 358H274" stroke="#FFFDF9" stroke-width="58" stroke-linecap="round"/>
+  <path d="M324 176L434 240C448 248 448 268 434 276L324 340C310 348 292 338 292 322V194C292 178 310 168 324 176Z" fill="#FF6B1A"/>
+</svg>

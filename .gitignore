@@ -1,0 +1,12 @@
+node_modules/
+.editah-cache/
+dist/
+apps/desktop/dist/
+packages/*/dist/
+apps/mobile-android/.gradle/
+apps/mobile-android/build/
+apps/mobile-android/app/build/
+apps/mobile-android/local.properties
+*.log
+.env*
+.antislop-pixel/

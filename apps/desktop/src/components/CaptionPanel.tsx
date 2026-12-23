@@ -1,0 +1,304 @@
+import React, { useRef, useState } from "react";
+import {
+  buildActiveCaptionBeats,
+  CAPTION_STYLE_PRESETS,
+  CaptionPosition,
+  CaptionStyleId,
+} from "@editah/core";
+import { Download, Type, Upload } from "lucide-react";
+import {
+  exportCaptionsFile,
+  getCustomFontFileUrl,
+  uploadLocalFont,
+} from "../api/engineClient";
+import { useEditorStore } from "../store/useEditorStore";
+
+export function CaptionPanel() {
+  const project = useEditorStore((s) => s.history.present);
+  const systemFonts = useEditorStore((s) => s.systemFonts);
+
+  const updateCaptions = useEditorStore((s) => s.updateCaptions);
+  const addCustomFont = useEditorStore((s) => s.addCustomFont);
+  const setToast = useEditorStore((s) => s.setToast);
+
+  const fontInputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const beats = buildActiveCaptionBeats(project);
+  const cap = project.captions;
+
+  const handleUploadFont = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try {
+      const font = await uploadLocalFont(file);
+      // Register FontFace live in browser for immediate preview parity
+      if (typeof FontFace !== "undefined") {
+        const ff = new FontFace(font.familyName, `url(${getCustomFontFileUrl(font.fileName)})`);
+        await ff.load();
+        document.fonts.add(ff);
+      }
+      addCustomFont(font);
+      setToast({ kind: "success", text: `Font lokal "${font.familyName}" siap dipakai.` });
+    } catch (err) {
+      setToast({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Gagal mengimpor font.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadSubtitle = async (format: "srt" | "ass") => {
+    try {
+      const out = await exportCaptionsFile(project, format);
+      const blob = new Blob([out.content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = out.fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      setToast({ kind: "success", text: `File ${out.fileName} diunduh.` });
+    } catch (err) {
+      setToast({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Gagal mengekspor subtitle.",
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-3" data-testid="caption-panel">
+      {/* Master Enable Toggle */}
+      <div
+        className="rounded-lg border p-2.5 space-y-1.5"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
+      >
+        <label className="flex items-center justify-between gap-2 text-xs font-bold">
+          <span className="flex items-center gap-1.5">
+            <Type className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            Auto Captions Per-Kata
+          </span>
+          <input
+            type="checkbox"
+            data-testid="captions-enable-toggle"
+            checked={cap.enabled}
+            onChange={(e) => updateCaptions({ enabled: e.target.checked })}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+        </label>
+        <p className="text-[10px] font-mono tabular-nums" style={{ color: "var(--text-muted)" }}>
+          {beats.length} beat aktif mengikuti timeline (sinkron dengan Rough Cut).
+        </p>
+        {beats.length === 0 && (
+          <p className="text-[10px] leading-snug" style={{ color: "var(--warning)" }}>
+            Jalankan Analisis & Transkrip di tab Cut terlebih dahulu untuk memunculkan caption kata per kata.
+          </p>
+        )}
+      </div>
+
+      {/* 5 CapCut-Class Style Presets */}
+      <div
+        className="rounded-lg border p-2.5 space-y-1.5"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
+      >
+        <p className="text-xs font-semibold">Gaya Caption</p>
+        <div className="grid grid-cols-1 gap-1.5">
+          {(Object.keys(CAPTION_STYLE_PRESETS) as CaptionStyleId[]).map((sid) => {
+            const preset = CAPTION_STYLE_PRESETS[sid];
+            const active = cap.styleId === sid;
+            return (
+              <button
+                key={sid}
+                type="button"
+                data-testid={`caption-style-${sid}`}
+                onClick={() => updateCaptions({ styleId: sid })}
+                className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  borderColor: active ? "var(--accent)" : "var(--border)",
+                  backgroundColor: active ? "var(--accent-soft)" : "var(--bg-app)",
+                }}
+              >
+                <div className="min-w-0">
+                  <p
+                    className="text-[11px] font-semibold"
+                    style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
+                  >
+                    {preset.name}
+                  </p>
+                  <p className="truncate text-[10px]" style={{ color: "var(--text-muted)" }}>
+                    {preset.description}
+                  </p>
+                </div>
+                <span
+                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/20"
+                  style={{ backgroundColor: preset.activeColor }}
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Typography & Safe Zone */}
+      <div
+        className="rounded-lg border p-2.5 space-y-2.5 text-[11px]"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
+      >
+        <div className="space-y-1">
+          <label htmlFor="caption-font-select" className="block font-semibold">
+            Font Lokal
+          </label>
+          <select
+            id="caption-font-select"
+            value={cap.fontFamily}
+            onChange={(e) => {
+              const fam = e.target.value;
+              const custom = project.customFonts.find((f) => f.familyName === fam);
+              updateCaptions({
+                fontFamily: fam,
+                customFontFile: custom?.fileName,
+              });
+            }}
+            className="h-8 w-full rounded-md border px-2 text-xs"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border)",
+              color: "var(--text-primary)",
+            }}
+          >
+            {project.customFonts.length > 0 && (
+              <optgroup label="Font Import Lokal">
+                {project.customFonts.map((f) => (
+                  <option key={f.id} value={f.familyName}>
+                    {f.familyName}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="Font Sistem Laptop">
+              {systemFonts.map((fam) => (
+                <option key={fam} value={fam}>
+                  {fam}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+
+          <input
+            ref={fontInputRef}
+            type="file"
+            accept=".ttf,.otf,.woff2"
+            onChange={(e) => void handleUploadFont(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            data-testid="import-font-btn"
+            disabled={busy}
+            onClick={() => fontInputRef.current?.click()}
+            className="flex h-8 w-full items-center justify-center gap-1.5 rounded border text-[11px] font-semibold hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+          >
+            <Upload className="h-3 w-3" aria-hidden="true" />
+            <span>{busy ? "Mengimpor..." : "Import Font (.ttf/.otf/.woff2)"}</span>
+          </button>
+        </div>
+
+        <div className="space-y-0.5">
+          <div className="flex justify-between font-mono tabular-nums">
+            <span style={{ color: "var(--text-muted)" }}>Kata per Beat</span>
+            <span>{cap.wordsPerBeat} kata</span>
+          </div>
+          <input
+            type="range"
+            min={1}
+            max={4}
+            step={1}
+            value={cap.wordsPerBeat}
+            onChange={(e) => updateCaptions({ wordsPerBeat: Number(e.target.value) })}
+            className="w-full accent-[var(--accent)]"
+          />
+        </div>
+
+        <div className="space-y-0.5">
+          <div className="flex justify-between font-mono tabular-nums">
+            <span style={{ color: "var(--text-muted)" }}>Ukuran Font</span>
+            <span>{cap.fontSizePx} px</span>
+          </div>
+          <input
+            type="range"
+            min={28}
+            max={72}
+            step={2}
+            value={cap.fontSizePx}
+            onChange={(e) => updateCaptions({ fontSizePx: Number(e.target.value) })}
+            className="w-full accent-[var(--accent)]"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="caption-position-select" className="block font-semibold">
+            Posisi Layar
+          </label>
+          <select
+            id="caption-position-select"
+            value={cap.position}
+            onChange={(e) => updateCaptions({ position: e.target.value as CaptionPosition })}
+            className="h-8 w-full rounded-md border px-2 text-xs"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <option value="bottom-safe">Bawah (Safe Zone 9:16)</option>
+            <option value="center">Tengah Layar</option>
+            <option value="top-safe">Atas (Safe Zone)</option>
+          </select>
+        </div>
+
+        <label className="flex items-center justify-between font-medium">
+          <span>HURUF KAPITAL</span>
+          <input
+            type="checkbox"
+            checked={cap.uppercase}
+            onChange={(e) => updateCaptions({ uppercase: e.target.checked })}
+            className="h-3.5 w-3.5 accent-[var(--accent)]"
+          />
+        </label>
+      </div>
+
+      {/* Export SRT / ASS */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          data-testid="export-srt-btn"
+          disabled={beats.length === 0}
+          onClick={() => void handleDownloadSubtitle("srt")}
+          className="flex h-8 items-center justify-center gap-1 rounded border text-[11px] font-semibold hover:bg-[var(--bg-hover)]"
+          style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+        >
+          <Download className="h-3 w-3" aria-hidden="true" />
+          <span>Unduh .SRT</span>
+        </button>
+        <button
+          type="button"
+          data-testid="export-ass-btn"
+          disabled={beats.length === 0}
+          onClick={() => void handleDownloadSubtitle("ass")}
+          className="flex h-8 items-center justify-center gap-1 rounded border text-[11px] font-semibold hover:bg-[var(--bg-hover)]"
+          style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+        >
+          <Download className="h-3 w-3" aria-hidden="true" />
+          <span>Unduh .ASS</span>
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,248 @@
+import type {
+  AssetTranscript,
+  CustomFontRecord,
+  CustomLutRecord,
+  DiskStatus,
+  EditAhProject,
+  ExportProgress,
+  ExportRequest,
+  HardwareProbeResult,
+  MediaAsset,
+} from "@editah/core";
+
+export interface HealthResponse {
+  ok: boolean;
+  hardware: HardwareProbeResult;
+  disk: DiskStatus;
+  cacheRoot: string;
+}
+
+export async function fetchHealth(): Promise<HealthResponse> {
+  const res = await fetch("/api/health");
+  if (!res.ok) throw new Error("Gagal membaca status hardware engine.");
+  return (await res.json()) as HealthResponse;
+}
+
+export async function fetchProject(): Promise<EditAhProject> {
+  const res = await fetch("/api/project");
+  if (!res.ok) throw new Error("Gagal memuat proyek dari disk lokal.");
+  const data = (await res.json()) as { project: EditAhProject };
+  return data.project;
+}
+
+export async function saveProject(project: EditAhProject): Promise<void> {
+  const res = await fetch("/api/project", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal menyimpan proyek.");
+  }
+}
+
+export async function uploadMediaFile(
+  file: File
+): Promise<{ asset: MediaAsset; peaks: number[] }> {
+  const res = await fetch("/api/media/upload", {
+    method: "POST",
+    headers: {
+      "X-File-Name": encodeURIComponent(file.name),
+      "Content-Type": file.type || "application/octet-stream",
+    },
+    body: file,
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal mengimpor file media.");
+  }
+  return (await res.json()) as { asset: MediaAsset; peaks: number[] };
+}
+
+export async function generateSampleVideo(): Promise<{
+  asset: MediaAsset;
+  peaks: number[];
+}> {
+  const res = await fetch("/api/media/sample", { method: "POST" });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal membuat sample video lokal.");
+  }
+  return (await res.json()) as { asset: MediaAsset; peaks: number[] };
+}
+
+export async function generateSampleMusic(): Promise<{
+  asset: MediaAsset;
+  peaks: number[];
+}> {
+  const res = await fetch("/api/media/sample-music", { method: "POST" });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal membuat sample musik lokal.");
+  }
+  return (await res.json()) as { asset: MediaAsset; peaks: number[] };
+}
+
+export async function fetchWaveform(assetId: string): Promise<number[]> {
+  const res = await fetch(`/api/media/waveform/${encodeURIComponent(assetId)}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { peaks: number[] };
+  return data.peaks ?? [];
+}
+
+export async function clearProxyCache(): Promise<DiskStatus> {
+  const res = await fetch("/api/cache/clear", { method: "POST" });
+  if (!res.ok) throw new Error("Gagal membersihkan cache proxy.");
+  const data = (await res.json()) as { disk: DiskStatus };
+  return data.disk;
+}
+
+export async function startExportJob(
+  project: EditAhProject,
+  request: ExportRequest
+): Promise<string> {
+  const res = await fetch("/api/export", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project, request }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal memulai export MP4.");
+  }
+  const data = (await res.json()) as { jobId: string };
+  return data.jobId;
+}
+
+export async function fetchExportStatus(jobId: string): Promise<ExportProgress> {
+  const res = await fetch(`/api/export/${encodeURIComponent(jobId)}`);
+  if (!res.ok) throw new Error("Gagal memeriksa status export.");
+  return (await res.json()) as ExportProgress;
+}
+
+export function getMediaStreamUrl(assetId: string, original = false): string {
+  return `/api/media/stream/${encodeURIComponent(assetId)}${original ? "?orig=1" : ""}`;
+}
+
+export interface TranscriptionStatus {
+  vadReady: boolean;
+  whisperLocalAvailable: boolean;
+  whisperBinaryPath: string | null;
+  systemFonts: string[];
+  customFonts: CustomFontRecord[];
+}
+
+export async function fetchTranscriptionStatus(): Promise<TranscriptionStatus> {
+  const res = await fetch("/api/transcription/status");
+  if (!res.ok) throw new Error("Gagal membaca status transkripsi & font.");
+  return (await res.json()) as TranscriptionStatus;
+}
+
+export async function analyzeAssetTranscript(params: {
+  assetId: string;
+  mode?: "vad-sample" | "vad-script" | "srt-import";
+  scriptText?: string;
+  srtText?: string;
+  silenceThresholdDb?: number;
+  minSilenceMs?: number;
+}): Promise<AssetTranscript> {
+  const res = await fetch("/api/transcription/analyze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal menganalisis transkrip.");
+  }
+  const data = (await res.json()) as { transcript: AssetTranscript };
+  return data.transcript;
+}
+
+export async function fetchAvailableFonts(): Promise<{
+  systemFonts: string[];
+  customFonts: CustomFontRecord[];
+}> {
+  const res = await fetch("/api/fonts");
+  if (!res.ok) throw new Error("Gagal memuat daftar font lokal.");
+  return (await res.json()) as {
+    systemFonts: string[];
+    customFonts: CustomFontRecord[];
+  };
+}
+
+export async function uploadLocalFont(file: File): Promise<CustomFontRecord> {
+  const res = await fetch("/api/fonts/upload", {
+    method: "POST",
+    headers: {
+      "X-File-Name": encodeURIComponent(file.name),
+      "Content-Type": "application/octet-stream",
+    },
+    body: file,
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal mengimpor font lokal.");
+  }
+  const data = (await res.json()) as { font: CustomFontRecord };
+  return data.font;
+}
+
+export function getCustomFontFileUrl(fileName: string): string {
+  return `/api/fonts/file/${encodeURIComponent(fileName)}`;
+}
+
+export async function exportCaptionsFile(
+  project: EditAhProject,
+  format: "srt" | "ass"
+): Promise<{ fileName: string; content: string }> {
+  const res = await fetch("/api/captions/export", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project, format }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal mengekspor subtitle.");
+  }
+  return (await res.json()) as { fileName: string; content: string };
+}
+
+export async function fetchAvailableLuts(): Promise<CustomLutRecord[]> {
+  const res = await fetch("/api/luts");
+  if (!res.ok) return [];
+  const data = (await res.json()) as { luts: CustomLutRecord[] };
+  return data.luts ?? [];
+}
+
+export async function uploadCubeLut(file: File): Promise<CustomLutRecord> {
+  const res = await fetch("/api/luts/upload", {
+    method: "POST",
+    headers: {
+      "X-File-Name": encodeURIComponent(file.name),
+      "Content-Type": "application/octet-stream",
+    },
+    body: file,
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal mengimpor file LUT .cube.");
+  }
+  const data = (await res.json()) as { lut: CustomLutRecord };
+  return data.lut;
+}
+
+export async function importPortableProject(projectJson: string): Promise<EditAhProject> {
+  const res = await fetch("/api/project/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: projectJson,
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal mengimpor file proyek .editah.");
+  }
+  const data = (await res.json()) as { project: EditAhProject };
+  return data.project;
+}

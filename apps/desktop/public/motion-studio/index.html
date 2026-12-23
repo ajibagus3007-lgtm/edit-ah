@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EditAh! Motion Logo Studio</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b0e11;
+      --panel: #111318;
+      --elev: #181c23;
+      --border: #272c36;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --accent: #ff6b1a;
+      --accent-ink: #111318;
+      --amber: #ffb703;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .brand .badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255, 107, 26, 0.16);
+      color: var(--accent);
+      border: 1px solid rgba(255, 107, 26, 0.35);
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    button, select {
+      font: inherit;
+      cursor: pointer;
+    }
+    .btn {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--elev);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      transition: transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    @media (hover: hover) and (pointer: fine) {
+      .btn:hover { background: #232833; border-color: #3a4150; }
+      .pill:hover { border-color: var(--accent); }
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .btn-primary:hover { background: #ff7e38; border-color: #ff7e38; }
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 310px;
+      gap: 0;
+      min-height: 0;
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .stage-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 20px;
+      background: radial-gradient(circle at 50% 45%, #161a22 0%, #0b0e11 75%);
+    }
+    .canvas-frame {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      background: #111318;
+      max-width: 100%;
+      max-height: 68dvh;
+    }
+    canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 68dvh;
+      touch-action: none;
+    }
+    .scrubber-bar {
+      width: min(760px, 100%);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .scrubber-bar input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+    .tc {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      min-width: 82px;
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+    }
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-y: auto;
+    }
+    @media (max-width: 900px) {
+      aside { border-left: none; border-top: 1px solid var(--border); }
+    }
+    .section-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .mode-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .pill {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--elev);
+      color: var(--text);
+      text-align: left;
+      transition: transform 140ms var(--ease-out), border-color 140ms ease, background-color 140ms ease;
+    }
+    .pill:active { transform: scale(0.98); }
+    .pill.active {
+      background: rgba(255, 107, 26, 0.14);
+      border-color: var(--accent);
+    }
+    .pill strong { font-size: 12px; }
+    .pill span { font-size: 10px; color: var(--muted); }
+    .row-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+    .row-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .mini-btn {
+      height: 32px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--elev);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .mini-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+    .status-toast {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: var(--amber);
+      min-height: 16px;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .toggle-row input { accent-color: var(--accent); width: 16px; height: 16px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 512 512" width="28" height="28" fill="none" aria-hidden="true">
+        <rect width="512" height="512" rx="102" fill="#FF6B1A"/>
+        <path d="M158 196C156 146 124 128 96 144C68 160 68 198 90 216C102 226 116 222 120 210" stroke="#FFFDF9" stroke-width="34" stroke-linecap="round"/>
+        <path d="M162 156H258M162 156V356M162 356H262" stroke="#FFFDF9" stroke-width="56" stroke-linecap="round"/>
+        <path d="M162 256H234" stroke="#FFFDF9" stroke-width="50" stroke-linecap="round"/>
+        <path d="M326 194L428 256L326 318Z" fill="#FFFDF9" stroke="#FFFDF9" stroke-width="22" stroke-linejoin="round"/>
+      </svg>
+      <span>EditAh! Motion Logo Studio</span>
+      <span class="badge">OPSI 1 • 60 FPS</span>
+    </div>
+
+    <div class="header-actions">
+      <button class="btn" id="btn-replay" type="button">Replay</button>
+      <button class="btn" id="btn-beat" type="button">Kick Beat!</button>
+      <button class="btn btn-primary" id="btn-record" type="button">Rekam &amp; Unduh .WebM</button>
+      <a class="btn" href="/" style="display:inline-flex;align-items:center;text-decoration:none;">Ke Editor</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage-wrap">
+      <div class="canvas-frame">
+        <canvas id="stage" width="1280" height="720"></canvas>
+      </div>
+      <div class="scrubber-bar">
+        <span class="tc" id="tc-label">00:00:00</span>
+        <input type="range" id="scrubber" min="0" max="1000" value="0" aria-label="Scrub timeline motion logo" />
+        <span class="tc" style="text-align:right;color:var(--muted)" id="mode-badge">BLADE SNAP</span>
+      </div>
+      <p class="hint" id="interaction-hint">Klik canvas untuk memicu percikan cut. Pindahkan kursor di mode Magnetic Cursor!</p>
+      <div class="status-toast" id="status-toast"></div>
+    </section>
+
+    <aside>
+      <div>
+        <div class="section-title">6 Signature Motion (Non-Pasaran)</div>
+        <div class="mode-list" id="mode-list">
+          <button class="pill active" data-mode="blade-snap" type="button">
+            <strong>1. Blade Slice &amp; Magnetic Snap</strong>
+            <span>Garis razor oranye memotong, lalu E▶ menyatu pegas.</span>
+          </button>
+          <button class="pill" data-mode="timeline-scrub" type="button">
+            <strong>2. Timeline Scrub Morph</strong>
+            <span>Seret slider playhead di bawah untuk scrub frame-by-frame!</span>
+          </button>
+          <button class="pill" data-mode="audio-pulse" type="button">
+            <strong>3. Audio-Reactive DSP Pulse</strong>
+            <span>Spektrum 24 bar + denyut EQ menggerakkan swoosh &amp; !</span>
+          </button>
+          <button class="pill" data-mode="rough-cut" type="button">
+            <strong>4. Rough-Cut Jump-Punch</strong>
+            <span>Ritme talking-head 100% -> 108% punch-in + RGB micro-flash.</span>
+          </button>
+          <button class="pill" data-mode="magnetic-cursor" type="button">
+            <strong>5. Magnetic Cursor Physics</strong>
+            <span>Arahkan kursor / jari untuk menarik E, ▶, dan ! (pegas).</span>
+          </button>
+          <button class="pill" data-mode="minimal-loop" type="button">
+            <strong>6. Minimal Loader &amp; Outro Loop</strong>
+            <span>Loop halus untuk splash screen, watermark &amp; outro video.</span>
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Rasio Video</div>
+        <div class="row-grid-3" id="ratio-list">
+          <button class="mini-btn active" data-ratio="16:9" type="button">16:9</button>
+          <button class="mini-btn" data-ratio="9:16" type="button">9:16</button>
+          <button class="mini-btn" data-ratio="1:1" type="button">1:1</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Latar Belakang</div>
+        <div class="row-grid" id="bg-list">
+          <button class="mini-btn active" data-bg="obsidian" type="button">Obsidian</button>
+          <button class="mini-btn" data-bg="tangerine" type="button">Tangerine</button>
+          <button class="mini-btn" data-bg="cream" type="button">Cream</button>
+          <button class="mini-btn" data-bg="chroma" type="button">Green Screen</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Kecepatan Playback</div>
+        <div class="row-grid-3" id="speed-list">
+          <button class="mini-btn" data-speed="0.5" type="button">0.5x</button>
+          <button class="mini-btn active" data-speed="1" type="button">1.0x</button>
+          <button class="mini-btn" data-speed="1.5" type="button">1.5x</button>
+        </div>
+      </div>
+
+      <label class="toggle-row">
+        <span>Reduced Motion</span>
+        <input type="checkbox" id="chk-reduced" />
+      </label>
+      <label class="toggle-row">
+        <span>Suara Synth Beat (Mode 3)</span>
+        <input type="checkbox" id="chk-audio" />
+      </label>
+    </aside>
+  </main>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const scrubber = document.getElementById('scrubber');
+    const tcLabel = document.getElementById('tc-label');
+    const modeBadge = document.getElementById('mode-badge');
+    const statusToast = document.getElementById('status-toast');
+    const hintEl = document.getElementById('interaction-hint');
+    const chkReduced = document.getElementById('chk-reduced');
+    const chkAudio = document.getElementById('chk-audio');
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      chkReduced.checked = true;
+    }
+
+    const BG_PALETTES = {
+      obsidian:  { bg: '#111318', ink: '#FFFDF9', accent: '#FF6B1A', sub: '#A1A1AA', iconBg: '#FF6B1A', iconFg: '#FFFDF9', grid: 'rgba(255,255,255,0.04)' },
+      tangerine: { bg: '#FF6B1A', ink: '#FFFDF9', accent: '#111318', sub: '#FFE4D4', iconBg: '#111318', iconFg: '#FFFDF9', grid: 'rgba(17,19,24,0.06)' },
+      cream:     { bg: '#FFFDF9', ink: '#111318', accent: '#FF6B1A', sub: '#52525B', iconBg: '#FF6B1A', iconFg: '#FFFDF9', grid: 'rgba(17,19,24,0.04)' },
+      chroma:    { bg: '#00FF00', ink: '#FFFDF9', accent: '#FF6B1A', sub: '#FFFFFF', iconBg: '#FF6B1A', iconFg: '#FFFDF9', grid: 'rgba(0,0,0,0)' },
+    };
+
+    const RATIOS = {
+      '16:9': { w: 1280, h: 720 },
+      '9:16': { w: 720, h: 1280 },
+      '1:1':  { w: 720, h: 720 },
+    };
+
+    const state = {
+      mode: 'blade-snap',
+      ratio: '16:9',
+      bg: 'obsidian',
+      speed: 1,
+      t: 0,
+      dur: 3.0,
+      scrubbing: false,
+      pointerX: 0,
+      pointerY: 0,
+      pointerActive: false,
+      kickEnergy: 0,
+      particles: [],
+      spring: { ex: 0, ey: 0, evx: 0, evy: 0, px: 0, py: 0, pvx: 0, pvy: 0, bx: 0, by: 0, bvx: 0, bvy: 0 },
+      recording: false,
+      audioCtx: null,
+      lastBeatIdx: -1,
+    };
+
+    const easeOutCubic = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+    const easeOutExpo = (x) => x >= 1 ? 1 : 1 - Math.pow(2, -10 * Math.max(0, x));
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const springOut = (x) => {
+      const t = clamp(x, 0, 1);
+      if (t === 0 || t === 1) return t;
+      return 1 - Math.pow(2, -8 * t) * Math.cos(t * Math.PI * 2.6);
+    };
+
+    function spawnSparks(cx, cy, count = 14, color = '#FFB703') {
+      if (chkReduced.checked) return;
+      for (let i = 0; i < count; i++) {
+        const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+        const spd = 120 + Math.random() * 260;
+        state.particles.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 40,
+          life: 1,
+          size: 4 + Math.random() * 6,
+          rot: Math.random() * Math.PI,
+          col: i % 2 === 0 ? color : '#FF6B1A',
+        });
+      }
+    }
+
+    function playKickTone() {
+      if (!chkAudio.checked) return;
+      try {
+        if (!state.audioCtx) state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const ac = state.audioCtx;
+        if (ac.state === 'suspended') ac.resume();
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(145, ac.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(42, ac.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.24, ac.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.18);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start();
+        osc.stop(ac.currentTime + 0.19);
+      } catch {}
+    }
+
+    function drawRoundedRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function drawOpsi1Icon(cx, cy, size, pal, opts = {}) {
+      const s = size / 512;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(opts.scaleX ?? 1, opts.scaleY ?? 1);
+      ctx.rotate(opts.rotate ?? 0);
+      ctx.globalAlpha = opts.alpha ?? 1;
+
+      drawRoundedRect(-size / 2, -size / 2, size, size, 102 * s);
+      ctx.fillStyle = pal.iconBg;
+      ctx.fill();
+
+      ctx.translate(-size / 2, -size / 2);
+
+      // Curled E hook
+      const eOffX = (opts.eShiftX ?? 0) * s;
+      const eOffY = (opts.eShiftY ?? 0) * s;
+      ctx.save();
+      ctx.translate(eOffX, eOffY);
+      ctx.strokeStyle = pal.iconFg;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 34 * s;
+      ctx.beginPath();
+      ctx.moveTo(158 * s, 196 * s);
+      ctx.bezierCurveTo(156 * s, 146 * s, 124 * s, 128 * s, 96 * s, 144 * s);
+      ctx.bezierCurveTo(68 * s, 160 * s, 68 * s, 198 * s, 90 * s, 216 * s);
+      ctx.bezierCurveTo(102 * s, 226 * s, 116 * s, 222 * s, 120 * s, 210 * s);
+      ctx.stroke();
+
+      ctx.lineWidth = 56 * s;
+      ctx.beginPath();
+      ctx.moveTo(162 * s, 156 * s);
+      ctx.lineTo(258 * s, 156 * s);
+      ctx.moveTo(162 * s, 156 * s);
+      ctx.lineTo(162 * s, 356 * s);
+      ctx.lineTo(262 * s, 356 * s);
+      ctx.stroke();
+
+      ctx.lineWidth = 50 * s;
+      ctx.beginPath();
+      ctx.moveTo(162 * s, 256 * s);
+      ctx.lineTo(234 * s, 256 * s);
+      ctx.stroke();
+      ctx.restore();
+
+      // Play triangle
+      const pOffX = (opts.triShiftX ?? 0) * s;
+      const pOffY = (opts.triShiftY ?? 0) * s;
+      ctx.save();
+      ctx.translate(pOffX, pOffY);
+      ctx.fillStyle = pal.iconFg;
+      ctx.strokeStyle = pal.iconFg;
+      ctx.lineWidth = 22 * s;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(326 * s, 194 * s);
+      ctx.lineTo(428 * s, 256 * s);
+      ctx.lineTo(326 * s, 318 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    function drawWordmark(x, y, fontPx, pal, opts = {}) {
+      const letters = ['E', 'd', 'i', 't', 'A', 'h', '!'];
+      ctx.save();
+      ctx.font = `700 ${fontPx}px 'Fredoka', 'Nunito', 'Arial Rounded MT Bold', sans-serif`;
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+
+      const widths = letters.map((ch) => ctx.measureText(ch).width * (ch === '!' ? 1.05 : 0.96));
+      const totalW = widths.reduce((a, b) => a + b, 0);
+      let cursorX = x - (opts.centered ? totalW / 2 : 0);
+
+      let ahStartX = 0;
+      let ahEndX = 0;
+
+      letters.forEach((ch, idx) => {
+        const isAh = idx === 4 || idx === 5;
+        const isBang = idx === 6;
+        const delay = idx * 0.045;
+        const p = opts.reveal ? clamp((opts.reveal - delay) / 0.34, 0, 1) : 1;
+        const e = springOut(p);
+        const dropY = (1 - e) * 32;
+        const alpha = clamp(p * 1.6, 0, 1);
+
+        if (idx === 4) ahStartX = cursorX;
+        if (idx === 5) ahEndX = cursorX + widths[idx];
+
+        ctx.save();
+        ctx.translate(cursorX + widths[idx] / 2, y + dropY);
+        if (isBang) {
+          ctx.translate(opts.bangShiftX ?? 0, opts.bangShiftY ?? 0);
+          ctx.rotate((7 + (opts.bangRot ?? 0)) * Math.PI / 180);
+          ctx.scale(opts.bangScale ?? 1, opts.bangScale ?? 1);
+        }
+        ctx.globalAlpha = (opts.alpha ?? 1) * alpha;
+        ctx.fillStyle = (isAh || isBang) ? pal.accent : pal.ink;
+        if (opts.rgbFlash) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(0,255,255,0.65)';
+          ctx.fillText(ch, -widths[idx] / 2 - 4, 0);
+          ctx.fillStyle = 'rgba(255,40,90,0.65)';
+          ctx.fillText(ch, -widths[idx] / 2 + 4, 0);
+          ctx.restore();
+        }
+        ctx.fillText(ch, -widths[idx] / 2, 0);
+        ctx.restore();
+
+        cursorX += widths[idx];
+      });
+
+      // Signature A-to-h flowing swoosh ligature
+      const swooshP = clamp(opts.swooshProgress ?? 1, 0, 1);
+      if (swooshP > 0.01) {
+        const wave = opts.swooshWave ?? 0;
+        const sx = ahStartX + 4;
+        const ex = ahEndX - 4;
+        const mx = (sx + ex) / 2;
+        const sy = y + fontPx * 0.12;
+        const cy = sy + fontPx * 0.24 + wave;
+
+        ctx.save();
+        ctx.strokeStyle = pal.accent;
+        ctx.lineWidth = Math.max(4, fontPx * 0.095);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        const steps = 28;
+        const maxI = Math.floor(steps * easeOutCubic(swooshP));
+        for (let i = 0; i <= maxI; i++) {
+          const u = i / steps;
+          const bx = (1 - u) * (1 - u) * sx + 2 * (1 - u) * u * mx + u * u * ex;
+          const by = (1 - u) * (1 - u) * sy + 2 * (1 - u) * u * cy + u * u * sy;
+          if (i === 0) ctx.moveTo(bx, by);
+          else ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    function updateParticles(dt) {
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 420 * dt;
+        p.rot += 5 * dt;
+        p.life -= dt * 1.65;
+        if (p.life <= 0) state.particles.splice(i, 1);
+      }
+    }
+
+    function drawParticles() {
+      for (const p of state.particles) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.globalAlpha = clamp(p.life, 0, 1);
+        ctx.fillStyle = p.col;
+        drawRoundedRect(-p.size, -p.size * 0.45, p.size * 2, p.size * 0.9, 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function render(dt) {
+      const w = canvas.width;
+      const h = canvas.height;
+      const pal = BG_PALETTES[state.bg];
+      const reduced = chkReduced.checked;
+
+      // Background
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle editing grid (not on green screen)
+      if (state.bg !== 'chroma') {
+        ctx.strokeStyle = pal.grid;
+        ctx.lineWidth = 1;
+        const step = 48;
+        ctx.beginPath();
+        for (let gx = 0; gx < w; gx += step) { ctx.moveTo(gx, 0); ctx.lineTo(gx, h); }
+        for (let gy = 0; gy < h; gy += step) { ctx.moveTo(0, gy); ctx.lineTo(w, gy); }
+        ctx.stroke();
+      }
+
+      const cx = w / 2;
+      const cy = h / 2;
+      const isSquare = state.ratio === '1:1';
+      const isTall = state.ratio === '9:16';
+      const iconSize = isSquare ? 220 : isTall ? 156 : 168;
+      const wordPx = isSquare ? 96 : isTall ? 104 : 124;
+
+      const u = clamp(state.t / state.dur, 0, 1);
+      state.kickEnergy = Math.max(0, state.kickEnergy - dt * 3.8);
+
+      // Update damped spring physics for magnetic cursor mode
+      if (state.mode === 'magnetic-cursor') {
+        const tx = state.pointerActive ? (state.pointerX - cx) * 0.16 : 0;
+        const ty = state.pointerActive ? (state.pointerY - cy) * 0.16 : 0;
+        const sp = state.spring;
+        const k = 150, d = 14;
+        sp.evx += ((tx * 0.9 - sp.ex) * k - sp.evx * d) * dt;
+        sp.evy += ((ty * 0.9 - sp.ey) * k - sp.evy * d) * dt;
+        sp.ex += sp.evx * dt; sp.ey += sp.evy * dt;
+
+        sp.pvx += ((tx * 1.45 - sp.px) * 190 - sp.pvx * 13) * dt;
+        sp.pvy += ((ty * 1.45 - sp.py) * 190 - sp.pvy * 13) * dt;
+        sp.px += sp.pvx * dt; sp.py += sp.pvy * dt;
+
+        sp.bvx += ((tx * 1.8 - sp.bx) * 210 - sp.bvx * 11) * dt;
+        sp.bvy += ((ty * 1.8 - sp.by) * 210 - sp.bvy * 11) * dt;
+        sp.bx += sp.bvx * dt; sp.by += sp.bvy * dt;
+      }
+
+      // Compute lockup layout coordinates
+      const iconX = isSquare || isTall ? cx : cx - 255;
+      const iconY = isSquare ? cy - 68 : isTall ? cy - 110 : cy;
+      const wordX = isSquare || isTall ? cx : cx - 140;
+      const wordY = isSquare ? cy + 128 : isTall ? cy + 104 : cy + wordPx * 0.34;
+      const wordCentered = isSquare || isTall;
+
+      if (state.mode === 'blade-snap' || state.mode === 'timeline-scrub') {
+        const iconP = reduced ? 1 : easeOutExpo(clamp(u / 0.32, 0, 1));
+        const bladeX = reduced ? -100 : (u < 0.28 ? (u / 0.28) * w : -100);
+        const snapP = reduced ? 1 : springOut(clamp((u - 0.14) / 0.38, 0, 1));
+        const iconScale = 0.92 + 0.08 * iconP;
+        const eShift = reduced ? 0 : (1 - snapP) * -90;
+        const triShift = reduced ? 0 : (1 - snapP) * 90;
+
+        drawOpsi1Icon(iconX, iconY, iconSize, pal, {
+          scaleX: iconScale, scaleY: iconScale, alpha: iconP, eShiftX: eShift, triShiftX: triShift,
+        });
+
+        drawWordmark(wordX, wordY, wordPx, pal, {
+          centered: wordCentered,
+          reveal: reduced ? 2 : clamp((u - 0.22) / 0.65, 0, 1.5),
+          swooshProgress: reduced ? 1 : clamp((u - 0.42) / 0.32, 0, 1),
+          bangScale: 0.92 + 0.08 * springOut(clamp((u - 0.56) / 0.25, 0, 1)),
+        });
+
+        // Razor tangerine playhead wipe
+        if (bladeX > 0 && bladeX < w) {
+          ctx.save();
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(bladeX - 2, 0, 4, h);
+          ctx.fillStyle = '#FFB703';
+          ctx.fillRect(bladeX - 10, 0, 20, 14);
+          ctx.restore();
+        }
+      } else if (state.mode === 'audio-pulse') {
+        const beatIdx = Math.floor(state.t * 2);
+        if (beatIdx !== state.lastBeatIdx) {
+          state.lastBeatIdx = beatIdx;
+          state.kickEnergy = 1;
+          playKickTone();
+        }
+        const bars = 24;
+        const barAreaW = Math.min(w * 0.72, 680);
+        const startX = cx - barAreaW / 2;
+        const barW = barAreaW / bars;
+        for (let i = 0; i < bars; i++) {
+          const phase = state.t * 8 + i * 0.45;
+          const amp = reduced ? 0.2 : (0.18 + 0.5 * Math.abs(Math.sin(phase)) + 0.4 * state.kickEnergy * Math.exp(-Math.abs(i - bars / 2) * 0.25));
+          const bh = amp * (isTall ? 240 : 180);
+          ctx.fillStyle = i % 3 === 0 ? '#FFB703' : pal.accent;
+          ctx.globalAlpha = 0.22;
+          drawRoundedRect(startX + i * barW + 2, cy - bh / 2, barW - 4, bh, 4);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        const punch = reduced ? 1 : 1 + 0.07 * state.kickEnergy;
+        drawOpsi1Icon(iconX, iconY, iconSize, pal, { scaleX: punch, scaleY: punch });
+        drawWordmark(wordX, wordY, wordPx, pal, {
+          centered: wordCentered,
+          swooshProgress: 1,
+          swooshWave: reduced ? 0 : Math.sin(state.t * 10) * 10 * (0.4 + state.kickEnergy),
+          bangScale: 1 + 0.14 * state.kickEnergy,
+          bangRot: reduced ? 0 : state.kickEnergy * 8,
+        });
+      } else if (state.mode === 'rough-cut') {
+        const beat = Math.floor(u * 3);
+        const isPunch = !reduced && beat === 2;
+        const flash = !reduced && Math.abs(u - 0.666) < 0.04;
+        const sc = beat === 0 ? 0.94 : beat === 1 ? 1.0 : 1.08;
+        const label = beat === 0 ? 'RAW TAKE  •  00:12:04' : beat === 1 ? 'TIGHT CUT  •  -44% DEAD AIR' : 'AUTO PUNCH-IN  •  108%';
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(sc, sc);
+        ctx.translate(-cx, -cy);
+        drawOpsi1Icon(iconX, iconY, iconSize, pal, {});
+        drawWordmark(wordX, wordY, wordPx, pal, { centered: wordCentered, swooshProgress: 1, rgbFlash: flash });
+        ctx.restore();
+
+        ctx.save();
+        ctx.font = `700 16px 'JetBrains Mono', monospace`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = beat === 2 ? '#FFB703' : pal.sub;
+        ctx.fillText(label, cx, Math.min(h - 42, wordY + 72));
+        ctx.restore();
+      } else if (state.mode === 'magnetic-cursor') {
+        const sp = state.spring;
+        drawOpsi1Icon(iconX, iconY, iconSize, pal, {
+          eShiftX: sp.ex * 2.1, eShiftY: sp.ey * 2.1,
+          triShiftX: sp.px * 2.3, triShiftY: sp.py * 2.3,
+        });
+        drawWordmark(wordX, wordY, wordPx, pal, {
+          centered: wordCentered,
+          swooshProgress: 1,
+          bangShiftX: sp.bx * 0.6,
+          bangShiftY: sp.by * 0.6,
+          bangRot: clamp(sp.bx * 0.3, -12, 12),
+        });
+      } else {
+        // Minimal loader & outro loop
+        const glide = reduced ? 0 : Math.sin(state.t * 3.2) * 14;
+        drawOpsi1Icon(iconX, iconY, iconSize, pal, { triShiftX: glide });
+        drawWordmark(wordX, wordY, wordPx, pal, { centered: wordCentered, swooshProgress: 1 });
+        const barW = Math.min(340, w * 0.52);
+        const barY = Math.min(h - 60, wordY + 62);
+        ctx.fillStyle = pal.grid === 'rgba(0,0,0,0)' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.12)';
+        drawRoundedRect(cx - barW / 2, barY, barW, 6, 3);
+        ctx.fill();
+        ctx.fillStyle = pal.accent;
+        const fillW = barW * (0.2 + 0.8 * ((state.t % 1.8) / 1.8));
+        drawRoundedRect(cx - barW / 2, barY, fillW, 6, 3);
+        ctx.fill();
+      }
+
+      updateParticles(dt);
+      drawParticles();
+
+      // Update timecode display
+      const totalFrames = Math.floor(state.t * 30);
+      const ss = String(Math.floor(totalFrames / 30)).padStart(2, '0');
+      const ff = String(totalFrames % 30).padStart(2, '0');
+      tcLabel.textContent = `00:${ss}:${ff}`;
+      if (!state.scrubbing) {
+        scrubber.value = String(Math.round(u * 1000));
+      }
+    }
+
+    let lastNow = performance.now();
+    function tick(now) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+      if (!state.scrubbing && state.mode !== 'timeline-scrub') {
+        state.t += dt * state.speed;
+        if (state.t >= state.dur) state.t -= state.dur;
+      }
+      render(dt);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    // Controls wiring
+    const MODE_HINTS = {
+      'blade-snap': 'Signature razor wipe + spring snap E▶ + draw swoosh A-h.',
+      'timeline-scrub': 'Seret slider playhead di bawah maju/mundur untuk mengontrol setiap frame!',
+      'audio-pulse': 'Tekan "Kick Beat!" atau aktifkan "Suara Synth Beat" untuk melihat spektrum EQ.',
+      'rough-cut': 'Simulasi ritme talking-head EditAh! (RAW -> TIGHT CUT -> 108% PUNCH-IN).',
+      'magnetic-cursor': 'Gerakkan kursor / jari di atas canvas! Klik untuk ledakan chip cut.',
+      'minimal-loop': 'Loop ringan untuk splash loader, watermark, atau outro kreator.',
+    };
+
+    document.querySelectorAll('#mode-list .pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#mode-list .pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.mode = btn.dataset.mode;
+        state.t = state.mode === 'timeline-scrub' ? 1.5 : 0;
+        modeBadge.textContent = state.mode.replace('-', ' ').toUpperCase();
+        hintEl.textContent = MODE_HINTS[state.mode] || '';
+        if (state.mode === 'timeline-scrub') scrubber.value = '500';
+      });
+    });
+
+    document.querySelectorAll('#ratio-list .mini-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#ratio-list .mini-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.ratio = btn.dataset.ratio;
+        const dims = RATIOS[state.ratio];
+        canvas.width = dims.w;
+        canvas.height = dims.h;
+      });
+    });
+
+    document.querySelectorAll('#bg-list .mini-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#bg-list .mini-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.bg = btn.dataset.bg;
+      });
+    });
+
+    document.querySelectorAll('#speed-list .mini-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#speed-list .mini-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.speed = Number(btn.dataset.speed);
+      });
+    });
+
+    scrubber.addEventListener('input', () => {
+      state.scrubbing = true;
+      state.t = (Number(scrubber.value) / 1000) * state.dur;
+    });
+    scrubber.addEventListener('change', () => {
+      state.scrubbing = false;
+    });
+
+    document.getElementById('btn-replay').addEventListener('click', () => {
+      state.t = 0;
+      spawnSparks(canvas.width / 2, canvas.height / 2, 12);
+    });
+    document.getElementById('btn-beat').addEventListener('click', () => {
+      state.kickEnergy = 1;
+      playKickTone();
+      spawnSparks(canvas.width / 2, canvas.height / 2, 16, '#FF6B1A');
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const r = canvas.getBoundingClientRect();
+      state.pointerX = ((e.clientX - r.left) / r.width) * canvas.width;
+      state.pointerY = ((e.clientY - r.top) / r.height) * canvas.height;
+      state.pointerActive = true;
+    });
+    canvas.addEventListener('pointerleave', () => { state.pointerActive = false; });
+    canvas.addEventListener('pointerdown', (e) => {
+      const r = canvas.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * canvas.width;
+      const y = ((e.clientY - r.top) / r.height) * canvas.height;
+      spawnSparks(x, y, 18);
+      state.kickEnergy = 0.9;
+      playKickTone();
+    });
+
+    // 1-Click WebM 60fps Video Recorder
+    document.getElementById('btn-record').addEventListener('click', () => {
+      if (state.recording) return;
+      if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
+        statusToast.textContent = 'Browser tidak mendukung captureStream WebM.';
+        return;
+      }
+      state.recording = true;
+      state.t = 0;
+      statusToast.textContent = 'Merekam 3.0 detik motion logo (60fps)...';
+      const stream = canvas.captureStream(60);
+      const chunks = [];
+      const rec = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm' });
+      rec.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
+      rec.onstop = () => {
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `editah-logo-${state.mode}-${state.ratio.replace(':','x')}.webm`;
+        a.click();
+        URL.revokeObjectURL(url);
+        state.recording = false;
+        statusToast.textContent = `Selesai! File ${(blob.size / 1024).toFixed(0)} KB diunduh.`;
+      };
+      rec.start();
+      setTimeout(() => rec.stop(), 3100);
+    });
+  </script>
+</body>
+</html>
