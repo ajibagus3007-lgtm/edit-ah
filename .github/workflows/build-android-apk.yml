@@ -44,7 +44,7 @@ jobs:
         shell: bash
         run: |
           if [ -f build.log ]; then
-            grep -E "error:|What went wrong|FAILURE|Exception|> " build.log | head -40 | while IFS= read -r line; do
+            grep -v "^> Task" build.log | grep -v "^\s*at " | grep -v "^\s*$" | tail -45 | while IFS= read -r line; do
               echo "::error::${line}"
             done
           fi
