@@ -10,11 +10,133 @@ import {
   ExportVerificationResult,
   generateAssFromBeats,
   getDimensionsForAspectRatio,
+  GraphicOverlayItem,
   HardwareProbeResult,
   isTrackAudible,
   ticksToSeconds,
   TimelineClip,
+  TransformKeyframe,
 } from "@editah/core";
+
+export class ExportCancelledError extends Error {
+  constructor(message = "Export dibatalkan oleh pengguna.") {
+    super(message);
+    this.name = "ExportCancelledError";
+  }
+}
+
+function escapeDrawtext(raw: string): string {
+  return raw
+    .replace(/\\/g, "\\\\")
+    .replace(/:/g, "\\:")
+    .replace(/'/g, "\\'")
+    .replace(/%/g, "\\%")
+    .replace(/\r?\n/g, " ");
+}
+
+function hexToFfmpegColor(hex: string, alpha = 1): string {
+  const clean = hex.replace(/[^0-9a-fA-F]/g, "").slice(0, 6).padEnd(6, "0");
+  return `0x${clean}@${Math.min(1, Math.max(0, alpha)).toFixed(2)}`;
+}
+
+function getDefaultBoldFontArg(): string {
+  if (process.platform === "win32") {
+    return `fontfile='${escapeFfmpegFilterPath("C:/Windows/Fonts/arialbd.ttf")}':`;
+  }
+  return "";
+}
+
+function buildOverlayAxisExpr(
+  keyframes: TransformKeyframe[] | undefined,
+  axis: "x" | "y",
+  baseVal: number,
+  tStartSec: number
+): string {
+  const dim = axis === "x" ? "W" : "H";
+  const self = axis === "x" ? "w" : "h";
+  const center = `(${dim}-${self})/2`;
+
+  if (!keyframes || keyframes.length === 0) {
+    if (Math.abs(baseVal) < 0.001) return center;
+    const shift = (baseVal * 0.5).toFixed(4);
+    return `${center}+${dim}*${shift}`;
+  }
+
+  const sorted = [...keyframes].sort((a, b) => a.offsetTicks - b.offsetTicks);
+  const valOf = (k: TransformKeyframe) => (axis === "x" ? k.x : k.y) * 0.5;
+  const timeOf = (k: TransformKeyframe) => tStartSec + ticksToSeconds(k.offsetTicks);
+
+  if (sorted.length === 1) {
+    return `${center}+${dim}*${valOf(sorted[0]).toFixed(4)}`;
+  }
+
+  // Build nested if(lt(t,ti), segExpr, ...)
+  let expr = `${valOf(sorted[sorted.length - 1]).toFixed(4)}`;
+  for (let i = sorted.length - 2; i >= 0; i--) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    const tA = timeOf(a);
+    const tB = timeOf(b);
+    const dur = Math.max(0.001, tB - tA);
+    const vA = valOf(a);
+    const vB = valOf(b);
+    const dv = vB - vA;
+    const p = `((t-${tA.toFixed(3)})/${dur.toFixed(3)})`;
+    const eased = b.easing === "ease-out" ? `(1-pow(1-${p},3))` : p;
+    const segExpr =
+      Math.abs(dv) < 0.0001
+        ? `${vA.toFixed(4)}`
+        : `(${vA.toFixed(4)}+${dv.toFixed(4)}*${eased})`;
+    expr = `if(lt(t,${tB.toFixed(3)}),${segExpr},${expr})`;
+  }
+  expr = `if(lt(t,${timeOf(sorted[0]).toFixed(3)}),${valOf(sorted[0]).toFixed(4)},${expr})`;
+  return `${center}+${dim}*(${expr})`;
+}
+
+function buildGraphicOverlayFilters(
+  overlays: GraphicOverlayItem[] | undefined,
+  dims: { width: number; height: number },
+  totalSec: number
+): { filters: string[]; count: number } {
+  if (!overlays || overlays.length === 0) return { filters: [], count: 0 };
+  const filters: string[] = [];
+  const fontArg = getDefaultBoldFontArg();
+  let count = 0;
+
+  for (const ov of overlays) {
+    const startSec = Math.max(0, ticksToSeconds(ov.startTicks));
+    const endSec = Math.min(totalSec, startSec + Math.max(0.1, ticksToSeconds(ov.durationTicks)));
+    if (endSec <= startSec) continue;
+
+    const enable = `between(t,${startSec.toFixed(3)},${endSec.toFixed(3)})`;
+    const scaleFactor = dims.width / 1080;
+    const fontPx = Math.max(16, Math.round(ov.fontSizePx * scaleFactor));
+    const boxW = Math.max(80, Math.round((ov.widthPct / 100) * dims.width));
+    const padY = Math.round(fontPx * 0.45);
+    const boxH = Math.max(36, fontPx + padY * 2);
+    const cx = Math.round(dims.width * (0.5 + ov.x * 0.5));
+    const cy = Math.round(dims.height * (0.5 + ov.y * 0.5));
+    const boxX = Math.max(0, Math.min(dims.width - boxW, Math.round(cx - boxW / 2)));
+    const boxY = Math.max(0, Math.min(dims.height - boxH, Math.round(cy - boxH / 2)));
+
+    if (ov.kind === "shape" || ov.bgColor) {
+      const bgAlpha = ov.kind === "shape" ? ov.opacity : ov.opacity * 0.85;
+      filters.push(
+        `drawbox=x=${boxX}:y=${boxY}:w=${boxW}:h=${boxH}:color=${hexToFfmpegColor(ov.bgColor || "#111318", bgAlpha)}:t=fill:enable='${enable}'`
+      );
+    }
+
+    const text = ov.text.trim();
+    if (text.length > 0) {
+      filters.push(
+        `drawtext=${fontArg}text='${escapeDrawtext(text)}':fontsize=${fontPx}:fontcolor=${hexToFfmpegColor(ov.color || "#FFFDF9", ov.opacity)}:x=${boxX}+(${boxW}-text_w)/2:y=${boxY}+(${boxH}-text_h)/2:enable='${enable}'`
+      );
+    }
+    count += 1;
+  }
+
+  return { filters, count };
+}
 import { checkExportDiskBudget } from "./disk-guard.js";
 import {
   buildClipKeyframeVolumeFilter,
@@ -76,6 +198,7 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
   height: number;
   transitionsAppliedCount: number;
   fxClipsCount: number;
+  overlaysRenderedCount: number;
 } {
   const { project, request, assetPaths, outputPath, encoder } = ctx;
   const dims = getDimensionsForAspectRatio(project.settings.aspectRatio, request.resolution);
@@ -212,11 +335,13 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
         const segLabel = `vseg${vLayerIdx}`;
         const nextOutLabel = `vcomp${vLayerIdx}`;
 
+        const xExpr = buildOverlayAxisExpr(clip.transform.keyframes, "x", clip.transform.x, tStart);
+        const yExpr = buildOverlayAxisExpr(clip.transform.keyframes, "y", clip.transform.y, tStart);
         filterParts.push(
           `[${inIdx}:v]${buildClipVisualChain(clip, asset.kind === "image", false).join(",")}[${segLabel}]`
         );
         filterParts.push(
-          `[${currentVideoLabel}][${segLabel}]overlay=shortest=0:eof_action=pass:enable='between(t,${tStart.toFixed(3)},${tEnd.toFixed(3)})'[${nextOutLabel}]`
+          `[${currentVideoLabel}][${segLabel}]overlay=x='${xExpr}':y='${yExpr}':shortest=0:eof_action=pass:enable='between(t,${tStart.toFixed(3)},${tEnd.toFixed(3)})'[${nextOutLabel}]`
         );
         currentVideoLabel = nextOutLabel;
         vLayerIdx += 1;
@@ -277,6 +402,15 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
         vLayerIdx += 1;
       }
     }
+  }
+
+  // Render Text / Shape overlays above video layers and below burned-in captions
+  const overlayPass = buildGraphicOverlayFilters(project.overlays, dims, totalSec);
+  if (overlayPass.filters.length > 0) {
+    const ovLabel = `vovl${vLayerIdx}`;
+    filterParts.push(`[${currentVideoLabel}]${overlayPass.filters.join(",")}[${ovLabel}]`);
+    currentVideoLabel = ovLabel;
+    vLayerIdx += 1;
   }
 
   const finalPixFmt =
@@ -477,6 +611,7 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
     height: dims.height,
     transitionsAppliedCount,
     fxClipsCount,
+    overlaysRenderedCount: overlayPass.count,
   };
 }
 
@@ -488,10 +623,24 @@ export async function exportProjectToMp4(params: {
   encoder: HardwareProbeResult["bestEncoder"];
   fontsDir?: string;
   lutsDir?: string;
+  signal?: AbortSignal;
   onProgress?: (pct: number, message: string) => void;
+  onStage?: (stage: "preparing" | "encoding" | "verifying", pct: number, message: string) => void;
 }): Promise<ExportVerificationResult> {
-  const { project, request, assetPaths, outputPath, encoder, fontsDir, lutsDir, onProgress } = params;
+  const { project, request, assetPaths, outputPath, encoder, fontsDir, lutsDir, signal, onProgress, onStage } = params;
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
+
+  const report = (stage: "preparing" | "encoding" | "verifying", pct: number, msg: string) => {
+    onStage?.(stage, pct, msg);
+    onProgress?.(pct, msg);
+  };
+
+  if (signal?.aborted) {
+    throw new ExportCancelledError();
+  }
+
+  const tmpOutputPath = `${outputPath}.tmp.mp4`;
+  await fs.rm(tmpOutputPath, { force: true }).catch(() => undefined);
 
   const totalSec = ticksToSeconds(computeTimelineDurationTicks(project));
   if (totalSec <= 0.1) {
@@ -523,11 +672,14 @@ export async function exportProjectToMp4(params: {
   }
 
   const runEncode = async (activeEncoder: HardwareProbeResult["bestEncoder"]) => {
+    if (signal?.aborted) {
+      throw new ExportCancelledError();
+    }
     const built = buildFfmpegExportArgs({
       project,
       request,
       assetPaths,
-      outputPath,
+      outputPath: tmpOutputPath,
       encoder: activeEncoder,
       assSubtitlePath,
       fontsDir,
@@ -538,14 +690,33 @@ export async function exportProjectToMp4(params: {
     await new Promise<void>((resolve, reject) => {
       const proc = spawn("ffmpeg", built.args);
       let stderrBuf = "";
+      let aborted = false;
+
+      const onAbort = () => {
+        aborted = true;
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // Process already exited
+        }
+      };
+
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          reject(new ExportCancelledError());
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
 
       proc.stdout.on("data", (chunk: Buffer) => {
         const text = chunk.toString("utf8");
         const match = text.match(/out_time_us=(\d+)/);
-        if (match) {
+        if (match && !aborted) {
           const outSec = Number(match[1]) / 1_000_000;
           const pct = Math.min(92, Math.max(5, Math.round((outSec / built.expectedDurationSec) * 92)));
-          onProgress?.(pct, `Merender dengan ${activeEncoder} (${pct}%)...`);
+          report("encoding", pct, `Merender dengan ${activeEncoder} (${pct}%)...`);
         }
       });
 
@@ -553,33 +724,49 @@ export async function exportProjectToMp4(params: {
         stderrBuf += chunk.toString("utf8");
       });
 
-      proc.on("error", reject);
+      proc.on("error", (err) => {
+        if (signal) signal.removeEventListener("abort", onAbort);
+        reject(aborted ? new ExportCancelledError() : err);
+      });
       proc.on("close", (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(stderrBuf.trim() || `FFmpeg exited with code ${code}`));
+        if (signal) signal.removeEventListener("abort", onAbort);
+        if (aborted || signal?.aborted) {
+          reject(new ExportCancelledError());
+        } else if (code === 0) {
+          resolve();
+        } else {
+          reject(new Error(stderrBuf.trim() || `FFmpeg exited with code ${code}`));
+        }
       });
     });
 
     return { built, elapsedMs: Date.now() - t0 };
   };
 
-  onProgress?.(4, `Menyiapkan hardware encoder (${encoder})...`);
+  report("preparing", 4, `Menyiapkan hardware encoder (${encoder})...`);
   let usedEncoder = encoder;
   let encodeOut: Awaited<ReturnType<typeof runEncode>>;
 
   try {
     encodeOut = await runEncode(encoder);
   } catch (firstErr) {
+    if (firstErr instanceof ExportCancelledError || signal?.aborted) {
+      await fs.rm(tmpOutputPath, { force: true }).catch(() => undefined);
+      if (assSubtitlePath) await fs.rm(assSubtitlePath, { force: true }).catch(() => undefined);
+      throw new ExportCancelledError();
+    }
     if (encoder !== "libx264") {
-      onProgress?.(10, `Encoder ${encoder} gagal, beralih ke fallback libx264...`);
+      report("encoding", 10, `Encoder ${encoder} gagal, beralih ke fallback libx264...`);
       usedEncoder = "libx264";
       try {
         encodeOut = await runEncode("libx264");
       } catch (secondErr) {
+        await fs.rm(tmpOutputPath, { force: true }).catch(() => undefined);
         if (assSubtitlePath) await fs.rm(assSubtitlePath, { force: true }).catch(() => undefined);
         throw secondErr;
       }
     } else {
+      await fs.rm(tmpOutputPath, { force: true }).catch(() => undefined);
       if (assSubtitlePath) await fs.rm(assSubtitlePath, { force: true }).catch(() => undefined);
       throw firstErr;
     }
@@ -587,12 +774,26 @@ export async function exportProjectToMp4(params: {
     if (assSubtitlePath) await fs.rm(assSubtitlePath, { force: true }).catch(() => undefined);
   }
 
-  onProgress?.(95, "Memverifikasi container MP4 dan loudness EBU R128...");
-  const probed = await probeMediaFile(outputPath, "export-verify", path.basename(outputPath));
+  if (signal?.aborted) {
+    await fs.rm(tmpOutputPath, { force: true }).catch(() => undefined);
+    throw new ExportCancelledError();
+  }
+
+  report("verifying", 95, "Memverifikasi container MP4 dan loudness EBU R128...");
+  const probed = await probeMediaFile(tmpOutputPath, "export-verify", path.basename(outputPath));
   const loudness = probed.hasAudio
-    ? await measureAudioLoudness(outputPath)
+    ? await measureAudioLoudness(tmpOutputPath)
     : { integratedLufs: null, loudnessRangeLu: null, truePeakDbtp: null };
-  const stat = await fs.stat(outputPath);
+  const stat = await fs.stat(tmpOutputPath);
+
+  if (signal?.aborted) {
+    await fs.rm(tmpOutputPath, { force: true }).catch(() => undefined);
+    throw new ExportCancelledError();
+  }
+
+  // Atomic publish: final MP4 appears only after validation completes
+  await fs.rename(tmpOutputPath, outputPath);
+
   const actualDurationSec = Number(ticksToSeconds(probed.durationTicks).toFixed(2));
   const durationDeltaSec = Number(
     Math.abs(actualDurationSec - encodeOut.built.expectedDurationSec).toFixed(2)
@@ -626,6 +827,7 @@ export async function exportProjectToMp4(params: {
     captionsBurnedCount,
     transitionsAppliedCount: encodeOut.built.transitionsAppliedCount,
     fxClipsCount: encodeOut.built.fxClipsCount,
+    overlaysRenderedCount: encodeOut.built.overlaysRenderedCount,
     verified: stat.size > 0 && actualDurationSec > 0 && durationDeltaSec <= 0.5,
   };
 }

@@ -32,11 +32,11 @@ namespace EditAhLauncher
 
             if (!IsServerHealthy())
             {
-                string nodeExe = FindNodeExecutable();
+                string nodeExe = FindNodeExecutable(appRoot);
                 if (nodeExe == null)
                 {
                     MessageBox.Show(
-                        "Node.js belum ditemukan di komputer ini.\nSilakan install Node.js LTS (https://nodejs.org) lalu buka kembali EditAh!.",
+                        "Node.js belum ditemukan di komputer ini.\nGunakan installer Standalone (EditAh-Setup-v1.0-Standalone.exe) atau install Node.js LTS (https://nodejs.org).",
                         "EditAh! - Node.js Diperlukan",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning
@@ -56,11 +56,17 @@ namespace EditAhLauncher
                     psi.WindowStyle = ProcessWindowStyle.Hidden;
 
                     string existingPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-                    string extraPath = @"C:\Program Files\nodejs;C:\Program Files\Git\cmd;";
+                    string runtimeDir = Path.Combine(appRoot, "runtime");
+                    string prefix = "";
+                    if (Directory.Exists(runtimeDir))
+                    {
+                        prefix += runtimeDir + ";";
+                    }
                     if (existingPath.IndexOf(@"C:\Program Files\nodejs", StringComparison.OrdinalIgnoreCase) < 0)
                     {
-                        psi.EnvironmentVariables["PATH"] = extraPath + existingPath;
+                        prefix += @"C:\Program Files\nodejs;C:\Program Files\Git\cmd;";
                     }
+                    psi.EnvironmentVariables["PATH"] = prefix + existingPath;
 
                     Process.Start(psi);
                 }
@@ -120,8 +126,16 @@ namespace EditAhLauncher
             return null;
         }
 
-        private static string FindNodeExecutable()
+        private static string FindNodeExecutable(string appRoot)
         {
+            // Priority 1: bundled zero-prerequisite runtime\node.exe
+            string bundledNode = Path.Combine(appRoot, "runtime", "node.exe");
+            if (File.Exists(bundledNode))
+            {
+                return bundledNode;
+            }
+
+            // Priority 2: standard Node.js install path
             string defaultNode = @"C:\Program Files\nodejs\node.exe";
             if (File.Exists(defaultNode))
             {

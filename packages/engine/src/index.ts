@@ -7,6 +7,8 @@ export * from "./sample-generator.js";
 export * from "./audio-filtergraph.js";
 export * from "./loudness-analyzer.js";
 export * from "./vad-analyzer.js";
+export * from "./whisper-manager.js";
+export * from "./editah-package.js";
 export * from "./font-manager.js";
 export * from "./lut-manager.js";
 export * from "./video-filtergraph.js";

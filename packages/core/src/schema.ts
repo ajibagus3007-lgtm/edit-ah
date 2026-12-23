@@ -1,4 +1,4 @@
-import { TICKS_PER_SECOND } from "./timebase.js";
+import { MIN_CLIP_DURATION_TICKS, TICKS_PER_SECOND } from "./timebase.js";
 
 export type AspectRatio = "9:16" | "16:9" | "1:1" | "4:5";
 export type FpsOption = 24 | 25 | 30 | 60;
@@ -96,6 +96,54 @@ export interface TranscriptWord {
   status: TranscriptWordStatus;
   reason?: string;
   segmentId: string;
+  manuallyEdited?: boolean;
+}
+
+export type WhisperModelId = "tiny-q5_1" | "base-q5_1" | "small-q5_1";
+
+export interface LocalWhisperModelInfo {
+  id: WhisperModelId;
+  name: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  description: string;
+  recommended: boolean;
+  license: string;
+  installed: boolean;
+  installedBytes: number;
+}
+
+export type LocalAiDownloadStage =
+  | "idle"
+  | "downloading-runtime"
+  | "extracting-runtime"
+  | "downloading-model"
+  | "verifying-sha256"
+  | "done"
+  | "error"
+  | "cancelled";
+
+export interface LocalAiDownloadState {
+  active: boolean;
+  target: "runtime" | "model" | null;
+  modelId: WhisperModelId | null;
+  stage: LocalAiDownloadStage;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message: string;
+  error?: string;
+}
+
+export interface LocalAiStatus {
+  runtimeInstalled: boolean;
+  binaryPath: string | null;
+  runtimeVersion: string;
+  modelsDir: string;
+  diskFreeBytes: number;
+  models: LocalWhisperModelInfo[];
+  download: LocalAiDownloadState;
 }
 
 export interface TranscriptSegment {
@@ -273,9 +321,45 @@ export interface MediaAsset {
   hasAudio: boolean;
   sampleRate?: number;
   sizeBytes: number;
+  fingerprint?: string;
   hasProxy: boolean;
   proxyStatus: "none" | "pending" | "ready" | "skipped";
   createdAt: string;
+}
+
+export interface EditAhPackageManifest {
+  format: "editah";
+  schema_version: 1;
+  project_id: string;
+  app_version: string;
+  project_name: string;
+  created_at: string;
+  updated_at: string;
+  required_capabilities: string[];
+  media_policy: "external-or-collected";
+}
+
+export interface AssetMediaStatus {
+  assetId: string;
+  name: string;
+  kind: AssetKind;
+  online: boolean;
+  sizeBytes: number;
+  fingerprint?: string;
+  missingReason?: string;
+}
+
+export type KeyframeEasing = "linear" | "ease-out";
+
+export interface TransformKeyframe {
+  id: string;
+  offsetTicks: number; // 0 .. clip.durationTicks
+  x: number;           // normalized -1 .. 1
+  y: number;           // normalized -1 .. 1
+  scale: number;       // 0.25 .. 3.0
+  rotation: number;    // degrees
+  opacity: number;     // 0 .. 1
+  easing: KeyframeEasing;
 }
 
 export interface ClipTransform {
@@ -284,6 +368,26 @@ export interface ClipTransform {
   y: number;         // normalized -1 .. 1
   rotation: number;  // degrees
   opacity: number;   // 0 .. 1
+  keyframes?: TransformKeyframe[];
+}
+
+export type OverlayLayerKind = "text" | "shape";
+
+export interface GraphicOverlayItem {
+  id: string;
+  kind: OverlayLayerKind;
+  label: string;
+  text: string;
+  shapeType?: "pill" | "rect" | "badge";
+  startTicks: number;
+  durationTicks: number;
+  x: number;         // normalized -0.9 .. 0.9
+  y: number;         // normalized -0.9 .. 0.9
+  widthPct: number;  // 10 .. 95
+  fontSizePx: number;
+  color: string;     // #RRGGBB
+  bgColor: string;   // #RRGGBB
+  opacity: number;   // 0.05 .. 1
 }
 
 export interface AudioClipSettings {
@@ -359,6 +463,7 @@ export interface EditAhProject {
   captions: CaptionConfig;
   customFonts: CustomFontRecord[];
   customLuts: CustomLutRecord[];
+  overlays?: GraphicOverlayItem[];
 }
 
 export interface HardwareProbeResult {
@@ -390,9 +495,12 @@ export interface ExportRequest {
 
 export interface ExportProgress {
   jobId: string;
-  status: "queued" | "encoding" | "verifying" | "done" | "error";
+  status: "queued" | "preparing" | "encoding" | "verifying" | "done" | "error" | "cancelled";
   progress: number; // 0 .. 100
   message: string;
+  queuePosition?: number;
+  createdAt?: string;
+  cancelledAt?: string;
   result?: ExportVerificationResult;
   error?: string;
 }
@@ -420,6 +528,7 @@ export interface ExportVerificationResult {
   captionsBurnedCount?: number;
   transitionsAppliedCount?: number;
   fxClipsCount?: number;
+  overlaysRenderedCount?: number;
   verified: boolean;
 }
 
@@ -888,7 +997,9 @@ export const ESSENTIAL_SOUND_PRESETS: Record<EssentialSoundPresetId, EssentialSo
 
 export function cloneAudioRack(rack: AudioRackConfig): AudioRackConfig {
   return {
+    ...rack,
     eq: {
+      ...rack.eq,
       enabled: rack.eq.enabled,
       bands: rack.eq.bands.map((b) => ({ ...b })),
     },
@@ -900,12 +1011,14 @@ export function cloneAudioRack(rack: AudioRackConfig): AudioRackConfig {
 }
 
 /**
- * Safely upgrades saved M1 project JSON lacking M2 Pro Audio fields without mutating input.
+ * Safely upgrades saved M1 project JSON lacking M2+ fields without mutating input,
+ * while strictly preserving unknown fields and future/unsupported effects.
  */
 export function normalizeProject(project: EditAhProject): EditAhProject {
   const defaultDuck = createDefaultAutoDucking();
   const rawDuck = (project.settings as Partial<ProjectSettings>).autoDucking;
   const autoDucking: AutoDuckingConfig = {
+    ...(rawDuck ?? {}),
     enabled: Boolean(rawDuck?.enabled ?? defaultDuck.enabled),
     duckAmountDb: Number.isFinite(rawDuck?.duckAmountDb) ? rawDuck!.duckAmountDb : defaultDuck.duckAmountDb,
     thresholdDb: Number.isFinite(rawDuck?.thresholdDb) ? rawDuck!.thresholdDb : defaultDuck.thresholdDb,
@@ -917,6 +1030,7 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
   const defaultRough = createDefaultRoughCutConfig();
   const rawRough = rawPartial.roughCut;
   const roughCut: RoughCutConfig = {
+    ...(rawRough ?? {}),
     pacing: rawRough?.pacing ?? defaultRough.pacing,
     minSilenceMs: Number.isFinite(rawRough?.minSilenceMs) ? rawRough!.minSilenceMs : defaultRough.minSilenceMs,
     silenceThresholdDb: Number.isFinite(rawRough?.silenceThresholdDb)
@@ -936,6 +1050,7 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
   const defaultCap = createDefaultCaptionConfig();
   const rawCap = rawPartial.captions;
   const captions: CaptionConfig = {
+    ...(rawCap ?? {}),
     enabled: Boolean(rawCap?.enabled ?? defaultCap.enabled),
     styleId: rawCap?.styleId ?? defaultCap.styleId,
     wordsPerBeat: Number.isFinite(rawCap?.wordsPerBeat) ? rawCap!.wordsPerBeat : defaultCap.wordsPerBeat,
@@ -960,6 +1075,15 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
     }
   }
 
+  const assets: Record<string, MediaAsset> = {};
+  if (rawPartial.assets && typeof rawPartial.assets === "object") {
+    for (const [assetId, asset] of Object.entries(rawPartial.assets)) {
+      if (asset && typeof asset === "object") {
+        assets[assetId] = { ...asset };
+      }
+    }
+  }
+
   const customFonts: CustomFontRecord[] = Array.isArray(rawPartial.customFonts)
     ? rawPartial.customFonts.map((f) => ({ ...f }))
     : [];
@@ -968,18 +1092,23 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
     ? rawPartial.customLuts.map((l) => ({ ...l }))
     : [];
 
+  const overlays: GraphicOverlayItem[] = Array.isArray(rawPartial.overlays)
+    ? rawPartial.overlays.map((o) => ({ ...o }))
+    : [];
+
   return {
     ...project,
     settings: {
       ...project.settings,
       autoDucking,
     },
-    assets: { ...project.assets },
+    assets,
     transcripts,
     roughCut,
     captions,
     customFonts,
     customLuts,
+    overlays,
     tracks: project.tracks.map((track) => {
       const rack =
         track.kind === "audio"
@@ -992,7 +1121,16 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
         ...(track.kind === "audio" ? { audioRack: rack } : {}),
         clips: track.clips.map((clip) => ({
           ...clip,
-          transform: { ...clip.transform },
+          transform: {
+            ...clip.transform,
+            ...(Array.isArray(clip.transform.keyframes)
+              ? {
+                  keyframes: clip.transform.keyframes
+                    .map((k) => ({ ...k }))
+                    .sort((a, b) => a.offsetTicks - b.offsetTicks),
+                }
+              : {}),
+          },
           audio: {
             ...clip.audio,
             keyframes: Array.isArray(clip.audio.keyframes)
@@ -1004,6 +1142,73 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
         })),
       };
     }),
+  };
+}
+
+/**
+ * Replaces an asset's source metadata/file reference while preserving timeline
+ * clip positions, effects, transitions, transcripts, and unknown fields.
+ * Safely clamps clips only if the replacement media is shorter than sourceOutTicks.
+ */
+export function relinkAssetInProject(
+  project: EditAhProject,
+  assetId: string,
+  replacement: MediaAsset
+): { project: EditAhProject; affectedClipCount: number; durationClamped: boolean } {
+  const existing = project.assets[assetId];
+  if (!existing) {
+    return { project, affectedClipCount: 0, durationClamped: false };
+  }
+
+  const mergedAsset: MediaAsset = {
+    ...existing,
+    ...replacement,
+    id: assetId,
+  };
+
+  let affectedClipCount = 0;
+  let durationClamped = false;
+  const maxDur = Math.max(MIN_CLIP_DURATION_TICKS, Math.round(mergedAsset.durationTicks));
+
+  const nextTracks = project.tracks.map((track) => ({
+    ...track,
+    clips: track.clips.map((clip) => {
+      if (clip.assetId !== assetId) return clip;
+      affectedClipCount += 1;
+
+      if (mergedAsset.kind === "image" || clip.sourceOutTicks <= maxDur) {
+        return clip;
+      }
+
+      durationClamped = true;
+      const safeOut = maxDur;
+      const safeIn = Math.min(clip.sourceInTicks, Math.max(0, safeOut - MIN_CLIP_DURATION_TICKS));
+      const speed = Math.max(0.25, clip.speed || 1);
+      const nextDuration = Math.max(
+        MIN_CLIP_DURATION_TICKS,
+        Math.round((safeOut - safeIn) / speed)
+      );
+      return {
+        ...clip,
+        sourceInTicks: safeIn,
+        sourceOutTicks: safeOut,
+        durationTicks: nextDuration,
+      };
+    }),
+  }));
+
+  return {
+    project: {
+      ...project,
+      updatedAt: new Date().toISOString(),
+      assets: {
+        ...project.assets,
+        [assetId]: mergedAsset,
+      },
+      tracks: nextTracks,
+    },
+    affectedClipCount,
+    durationClamped,
   };
 }
 
@@ -1107,6 +1312,7 @@ export function createDefaultProject(title = "Proyek Baru"): EditAhProject {
     captions: createDefaultCaptionConfig(),
     customFonts: [],
     customLuts: [],
+    overlays: [],
   };
 }
 

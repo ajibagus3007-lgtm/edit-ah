@@ -4,8 +4,10 @@ import {
   CAPTION_STYLE_PRESETS,
   CaptionPosition,
   CaptionStyleId,
+  secondsToTicks,
+  ticksToSeconds,
 } from "@editah/core";
-import { Download, Type, Upload } from "lucide-react";
+import { Download, Plus, Trash2, Type, Upload } from "lucide-react";
 import {
   exportCaptionsFile,
   getCustomFontFileUrl,
@@ -19,6 +21,10 @@ export function CaptionPanel() {
 
   const updateCaptions = useEditorStore((s) => s.updateCaptions);
   const addCustomFont = useEditorStore((s) => s.addCustomFont);
+  const playheadTicks = useEditorStore((s) => s.playheadTicks);
+  const addOverlay = useEditorStore((s) => s.addOverlay);
+  const updateOverlay = useEditorStore((s) => s.updateOverlay);
+  const removeOverlay = useEditorStore((s) => s.removeOverlay);
   const setToast = useEditorStore((s) => s.setToast);
 
   const fontInputRef = useRef<HTMLInputElement>(null);
@@ -26,6 +32,7 @@ export function CaptionPanel() {
 
   const beats = buildActiveCaptionBeats(project);
   const cap = project.captions;
+  const overlays = project.overlays ?? [];
 
   const handleUploadFont = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -298,6 +305,168 @@ export function CaptionPanel() {
           <Download className="h-3 w-3" aria-hidden="true" />
           <span>Unduh .ASS</span>
         </button>
+      </div>
+
+      {/* Standalone Title & Shape Overlays (MOT-002) */}
+      <div
+        data-testid="graphic-overlays-section"
+        className="rounded-lg border p-2.5 space-y-2"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
+      >
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold">Layer Judul &amp; Bentuk</span>
+          <span className="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+            {overlays.length} layer
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            data-testid="add-title-overlay-btn"
+            onClick={() =>
+              addOverlay({
+                kind: "text",
+                label: "Judul",
+                text: "Judul Video",
+                shapeType: "rect",
+                startTicks: playheadTicks,
+                durationTicks: secondsToTicks(3),
+                x: 0,
+                y: -0.45,
+                widthPct: 78,
+                fontSizePx: 44,
+                color: "#FFFDF9",
+                bgColor: "#111318",
+                opacity: 0.92,
+              })
+            }
+            className="flex h-8 items-center justify-center gap-1 rounded border text-[11px] font-semibold hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+          >
+            <Plus className="h-3 w-3" aria-hidden="true" />
+            <span>+ Judul</span>
+          </button>
+          <button
+            type="button"
+            data-testid="add-badge-overlay-btn"
+            onClick={() =>
+              addOverlay({
+                kind: "shape",
+                label: "Badge",
+                text: "PENTING",
+                shapeType: "badge",
+                startTicks: playheadTicks,
+                durationTicks: secondsToTicks(2.5),
+                x: 0.28,
+                y: -0.58,
+                widthPct: 28,
+                fontSizePx: 26,
+                color: "#111318",
+                bgColor: "#FF6B1A",
+                opacity: 1,
+              })
+            }
+            className="flex h-8 items-center justify-center gap-1 rounded border text-[11px] font-semibold hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+          >
+            <Plus className="h-3 w-3" aria-hidden="true" />
+            <span>+ Badge</span>
+          </button>
+        </div>
+
+        {overlays.length > 0 && (
+          <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+            {overlays.map((ov) => (
+              <div
+                key={ov.id}
+                className="rounded border p-2 space-y-1.5 text-[11px]"
+                style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold truncate">
+                    {ov.kind === "text" ? "Judul" : "Badge"} ({ticksToSeconds(ov.startTicks).toFixed(1)}d)
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Hapus layer overlay"
+                    onClick={() => removeOverlay(ov.id)}
+                    className="hover:opacity-75"
+                    style={{ color: "var(--danger)" }}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  aria-label="Teks overlay"
+                  value={ov.text}
+                  onChange={(e) => updateOverlay(ov.id, { text: e.target.value })}
+                  className="h-7 w-full rounded border px-2 text-[11px]"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <div className="grid grid-cols-3 gap-1.5 items-center">
+                  <label className="flex items-center gap-1 text-[10px]">
+                    <span style={{ color: "var(--text-muted)" }}>BG</span>
+                    <input
+                      type="color"
+                      aria-label="Warna latar overlay"
+                      value={ov.bgColor}
+                      onChange={(e) => updateOverlay(ov.id, { bgColor: e.target.value })}
+                      className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1 text-[10px]">
+                    <span style={{ color: "var(--text-muted)" }}>Teks</span>
+                    <input
+                      type="color"
+                      aria-label="Warna teks overlay"
+                      value={ov.color}
+                      onChange={(e) => updateOverlay(ov.id, { color: e.target.value })}
+                      className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                    />
+                  </label>
+                  <input
+                    type="number"
+                    aria-label="Durasi overlay (detik)"
+                    min={0.5}
+                    max={60}
+                    step={0.5}
+                    value={Number(ticksToSeconds(ov.durationTicks).toFixed(1))}
+                    onChange={(e) =>
+                      updateOverlay(ov.id, {
+                        durationTicks: secondsToTicks(Math.max(0.5, Number(e.target.value) || 2)),
+                      })
+                    }
+                    className="h-6 rounded border px-1 font-mono text-[10px]"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                </div>
+                <div className="flex items-center gap-2 text-[10px]">
+                  <span style={{ color: "var(--text-muted)" }}>Posisi Y</span>
+                  <input
+                    type="range"
+                    aria-label="Posisi Y overlay"
+                    min={-0.8}
+                    max={0.8}
+                    step={0.05}
+                    value={ov.y}
+                    onChange={(e) => updateOverlay(ov.id, { y: Number(e.target.value) })}
+                    className="flex-1 accent-[var(--accent)]"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

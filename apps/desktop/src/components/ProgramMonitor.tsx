@@ -4,9 +4,11 @@ import {
   buildPreviewCssFilter,
   computeTimelineDurationTicks,
   evaluateMotionTransformAtProgress,
+  evaluateTransformAtOffset,
   formatTimecode,
   getActiveCaptionBeatAtTick,
   getActiveClipsAtTick,
+  getActiveOverlaysAtTick,
   secondsToTicks,
   ticksPerFrame,
   ticksToSeconds,
@@ -158,27 +160,25 @@ export function ProgramMonitor() {
       : null;
   const shownCaption = activeCaption ?? fallbackPreviewCaption;
 
-  // Compute live Color + FX CSS filter, Motion transform, and boundary transition preview
+  // Compute live keyframed transform, Color + FX CSS filter, Motion transform, and boundary transition preview
+  const clipOffsetTicks = activeVideo
+    ? Math.max(0, playheadTicks - activeVideo.clip.timelineStartTicks)
+    : 0;
+  const kfTransform = activeVideo
+    ? evaluateTransformAtOffset(activeVideo.clip.transform, clipOffsetTicks)
+    : { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
   const clipProgress01 = activeVideo
-    ? Math.min(
-        1,
-        Math.max(
-          0,
-          (playheadTicks - activeVideo.clip.timelineStartTicks) /
-            Math.max(1, activeVideo.clip.durationTicks)
-        )
-      )
+    ? Math.min(1, Math.max(0, clipOffsetTicks / Math.max(1, activeVideo.clip.durationTicks)))
     : 0;
   const motionTf = activeVideo
-    ? evaluateMotionTransformAtProgress(
-        activeVideo.clip.transform.scale,
-        activeVideo.clip.motion,
-        clipProgress01
-      )
+    ? evaluateMotionTransformAtProgress(kfTransform.scale, activeVideo.clip.motion, clipProgress01)
     : { scale: 1, translateXPct: 0, translateYPct: 0, opacity: 1 };
   const liveCssFilter = activeVideo
     ? buildPreviewCssFilter(activeVideo.clip.colorGrade, activeVideo.clip.videoFx)
     : "none";
+  const activeOverlays = getActiveOverlaysAtTick(project, playheadTicks);
+  const finalTranslateX = kfTransform.x * 50 + motionTf.translateXPct;
+  const finalTranslateY = kfTransform.y * 50 + motionTf.translateYPct;
 
   let transOpacity = 1;
   let transSlideX = 0;
@@ -240,8 +240,8 @@ export function ProgramMonitor() {
               className="h-full w-full object-contain"
               style={{
                 filter: liveCssFilter,
-                transform: `translate(${(motionTf.translateXPct + transSlideX).toFixed(2)}%, ${motionTf.translateYPct.toFixed(2)}%) scale(${motionTf.scale.toFixed(3)})`,
-                opacity: activeVideo.clip.transform.opacity * motionTf.opacity * transOpacity,
+                transform: `translate(${(finalTranslateX + transSlideX).toFixed(2)}%, ${finalTranslateY.toFixed(2)}%) rotate(${kfTransform.rotation.toFixed(1)}deg) scale(${motionTf.scale.toFixed(3)})`,
+                opacity: kfTransform.opacity * motionTf.opacity * transOpacity,
               }}
             />
           ) : imageSrc && activeVideo ? (
@@ -253,8 +253,8 @@ export function ProgramMonitor() {
               className="h-full w-full object-contain"
               style={{
                 filter: liveCssFilter,
-                transform: `translate(${(motionTf.translateXPct + transSlideX).toFixed(2)}%, ${motionTf.translateYPct.toFixed(2)}%) scale(${motionTf.scale.toFixed(3)})`,
-                opacity: activeVideo.clip.transform.opacity * motionTf.opacity * transOpacity,
+                transform: `translate(${(finalTranslateX + transSlideX).toFixed(2)}%, ${finalTranslateY.toFixed(2)}%) rotate(${kfTransform.rotation.toFixed(1)}deg) scale(${motionTf.scale.toFixed(3)})`,
+                opacity: kfTransform.opacity * motionTf.opacity * transOpacity,
               }}
             />
           ) : (
@@ -280,6 +280,29 @@ export function ProgramMonitor() {
               }}
             />
           )}
+
+          {/* Live Text & Shape Overlays (above video, below captions) */}
+          {activeOverlays.map((ov) => (
+            <div
+              key={ov.id}
+              data-testid={`live-overlay-${ov.id}`}
+              className="pointer-events-none absolute flex items-center justify-center text-center font-bold"
+              style={{
+                left: `${50 + ov.x * 50}%`,
+                top: `${50 + ov.y * 50}%`,
+                width: `${ov.widthPct}%`,
+                transform: "translate(-50%, -50%)",
+                backgroundColor: ov.bgColor,
+                color: ov.color,
+                opacity: ov.opacity,
+                fontSize: `${Math.max(10, Math.round(ov.fontSizePx * 0.36))}px`,
+                borderRadius: ov.shapeType === "rect" ? "4px" : "999px",
+                padding: "6px 12px",
+              }}
+            >
+              {ov.text}
+            </div>
+          ))}
 
           {/* Live Per-Word Caption Preview (matches ASS burn-in safe zones) */}
           {project.captions?.enabled && shownCaption && (

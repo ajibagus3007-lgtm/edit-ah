@@ -1,13 +1,18 @@
 import type {
+  AssetMediaStatus,
   AssetTranscript,
   CustomFontRecord,
   CustomLutRecord,
   DiskStatus,
+  EditAhPackageManifest,
   EditAhProject,
   ExportProgress,
   ExportRequest,
   HardwareProbeResult,
+  LocalAiDownloadState,
+  LocalAiStatus,
   MediaAsset,
+  WhisperModelId,
 } from "@editah/core";
 
 export interface HealthResponse {
@@ -121,6 +126,24 @@ export async function fetchExportStatus(jobId: string): Promise<ExportProgress> 
   return (await res.json()) as ExportProgress;
 }
 
+export async function cancelExportJob(jobId: string): Promise<ExportProgress> {
+  const res = await fetch(`/api/export/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Gagal membatalkan export.");
+  const data = (await res.json()) as { job: ExportProgress };
+  return data.job;
+}
+
+export async function fetchExportQueue(): Promise<{
+  activeJobId: string | null;
+  jobs: ExportProgress[];
+}> {
+  const res = await fetch("/api/export/queue");
+  if (!res.ok) return { activeJobId: null, jobs: [] };
+  return (await res.json()) as { activeJobId: string | null; jobs: ExportProgress[] };
+}
+
 export function getMediaStreamUrl(assetId: string, original = false): string {
   return `/api/media/stream/${encodeURIComponent(assetId)}${original ? "?orig=1" : ""}`;
 }
@@ -129,8 +152,43 @@ export interface TranscriptionStatus {
   vadReady: boolean;
   whisperLocalAvailable: boolean;
   whisperBinaryPath: string | null;
+  installedModels?: WhisperModelId[];
   systemFonts: string[];
   customFonts: CustomFontRecord[];
+}
+
+export async function fetchLocalAiStatus(): Promise<LocalAiStatus> {
+  const res = await fetch("/api/ai/models");
+  if (!res.ok) throw new Error("Gagal membaca status model AI lokal.");
+  return (await res.json()) as LocalAiStatus;
+}
+
+export async function startLocalWhisperDownload(
+  modelId: WhisperModelId
+): Promise<{ started: boolean; reason?: string; status: LocalAiDownloadState }> {
+  const res = await fetch("/api/ai/models/download", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ modelId }),
+  });
+  return (await res.json()) as {
+    started: boolean;
+    reason?: string;
+    status: LocalAiDownloadState;
+  };
+}
+
+export async function cancelLocalWhisperDownload(): Promise<void> {
+  await fetch("/api/ai/models/cancel", { method: "POST" });
+}
+
+export async function deleteLocalWhisperModel(
+  modelId: WhisperModelId
+): Promise<{ deleted: boolean; reason?: string }> {
+  const res = await fetch(`/api/ai/models/${encodeURIComponent(modelId)}`, {
+    method: "DELETE",
+  });
+  return (await res.json()) as { deleted: boolean; reason?: string };
 }
 
 export async function fetchTranscriptionStatus(): Promise<TranscriptionStatus> {
@@ -141,7 +199,9 @@ export async function fetchTranscriptionStatus(): Promise<TranscriptionStatus> {
 
 export async function analyzeAssetTranscript(params: {
   assetId: string;
-  mode?: "vad-sample" | "vad-script" | "srt-import";
+  mode?: "whisper-local" | "vad-sample" | "vad-script" | "srt-import";
+  modelId?: WhisperModelId;
+  language?: "id" | "en" | "auto";
   scriptText?: string;
   srtText?: string;
   silenceThresholdDb?: number;
@@ -158,6 +218,28 @@ export async function analyzeAssetTranscript(params: {
   }
   const data = (await res.json()) as { transcript: AssetTranscript };
   return data.transcript;
+}
+
+export async function analyzeAssetTranscriptDetailed(params: {
+  assetId: string;
+  mode: "whisper-local";
+  modelId: WhisperModelId;
+  language: "id" | "en" | "auto";
+}): Promise<{ transcript: AssetTranscript; inferenceMs?: number; modelId?: WhisperModelId }> {
+  const res = await fetch("/api/transcription/analyze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal menjalankan transkripsi Whisper lokal.");
+  }
+  return (await res.json()) as {
+    transcript: AssetTranscript;
+    inferenceMs?: number;
+    modelId?: WhisperModelId;
+  };
 }
 
 export async function fetchAvailableFonts(): Promise<{
@@ -233,16 +315,74 @@ export async function uploadCubeLut(file: File): Promise<CustomLutRecord> {
   return data.lut;
 }
 
-export async function importPortableProject(projectJson: string): Promise<EditAhProject> {
-  const res = await fetch("/api/project/import", {
+export async function fetchMediaStatus(): Promise<{
+  assets: AssetMediaStatus[];
+  missingCount: number;
+}> {
+  const res = await fetch("/api/media/status");
+  if (!res.ok) throw new Error("Gagal memeriksa status file media.");
+  return (await res.json()) as { assets: AssetMediaStatus[]; missingCount: number };
+}
+
+export async function relinkMediaFile(
+  assetId: string,
+  file: File
+): Promise<{
+  asset: MediaAsset;
+  project: EditAhProject;
+  peaks: number[];
+  affectedClipCount: number;
+  durationClamped: boolean;
+  durationWarning?: string;
+}> {
+  const res = await fetch(`/api/media/relink/${encodeURIComponent(assetId)}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: projectJson,
+    headers: {
+      "X-File-Name": encodeURIComponent(file.name),
+      "Content-Type": file.type || "application/octet-stream",
+    },
+    body: file,
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? "Gagal mengimpor file proyek .editah.");
+    throw new Error(body.error ?? "Gagal melakukan relink media.");
   }
-  const data = (await res.json()) as { project: EditAhProject };
-  return data.project;
+  return (await res.json()) as {
+    asset: MediaAsset;
+    project: EditAhProject;
+    peaks: number[];
+    affectedClipCount: number;
+    durationClamped: boolean;
+    durationWarning?: string;
+  };
+}
+
+export async function importPortableProject(
+  input: File | string
+): Promise<{
+  project: EditAhProject;
+  manifest?: EditAhPackageManifest;
+  missingAssetIds?: string[];
+}> {
+  const isFile = typeof input !== "string";
+  const body = isFile ? await input.arrayBuffer() : input;
+  const contentType =
+    isFile && input.name.toLowerCase().endsWith(".editah")
+      ? "application/octet-stream"
+      : "application/json";
+
+  const res = await fetch("/api/project/import", {
+    method: "POST",
+    headers: { "Content-Type": contentType },
+    body,
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error ?? "Gagal mengimpor file proyek .editah.");
+  }
+  return (await res.json()) as {
+    project: EditAhProject;
+    manifest?: EditAhPackageManifest;
+    missingAssetIds?: string[];
+  };
 }

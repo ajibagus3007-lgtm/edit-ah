@@ -9,5 +9,35 @@
 - [x] **Phase 3:** Interactive Motion Graphics Studio (`/motion-studio/index.html`, 6 non-generic modes) + 3 Finalized 60fps "Blade Slice & Magnetic Snap" MP4 Stingers (`editah-logo-intro-16x9.mp4` `1,507,685 bytes`, `1920x1080`, `60fps`, `4.00s`, `h264` + `aac`; `editah-logo-intro-9x16.mp4` `1,818,359 bytes`, `1080x1920`, `60fps`, `4.00s`, `h264` + `aac`; `editah-icon-reveal-1x1.mp4` `1,603,996 bytes`, `1080x1080`, `60fps`, `3.00s`, `h264` + `aac`; keyframe contact sheets visually verified).
 - [x] **Phase 4:** Windows Desktop `EditAh.exe` (`16,896 bytes`, `0x4D5A`) + branded self-extracting `EditAh-Setup-v1.0.exe` (`5,215,744 bytes`, `0x4D5A`, bundled `@editah/core` in `node_modules` + HD motion assets, staged payload smoke-tested on port `4199` returning HTTP 200 for `/` and `/motion-studio/index.html`) + Android `EditAh-Mobile-v1.0.apk` (`3,204,474 bytes`, `0x504B` ZIP/APK header, verified `AndroidManifest.xml`, `classes.dex`..`classes3.dex`, `res/mipmap-anydpi-v26/ic_launcher.xml`, `res/mipmap-*/ic_launcher.png`, built via GitHub Actions run `51328830708` and published at `https://github.com/ajibagus3007-lgtm/edit-ah/releases/tag/mobile-v1.0.4`) + `release:check` (10/10 files, 29/29 tests passed).
 
+## PRD v2.1 Upgrade Progress
+- [x] **Fase 0 (Governance & ADR):** `AGENTS.md`, `docs/PRD_v2.1.md`, `docs/architecture/ADR-002-v1-windows-beta-before-rust.md` (menetapkan strategi Windows Beta TypeScript/FFmpeg sebelum evaluasi migrasi Rust).
+- [x] **Task 1A (Real Local Whisper `whisper.cpp` + Model Manager `AI-001`/`CAP-002`):**
+  - Core: `parseWhisperCppJsonToTranscript`, `mergeManualTranscriptEdits`, `manuallyEdited` pada `TranscriptWord` (`packages/core/tests/whisper-local.test.ts`).
+  - Engine: `whisper-manager.ts` + endpoints `/api/ai/models*` + mode `whisper-local` di `/api/transcription/analyze` (`packages/engine/tests/whisper-local.test.ts`). Perbaikan nyata: filter ketat `whisper-cli.exe` (hindari stub `main.exe` yang deprecated pada rilis `b5907`).
+  - UI: panel **Model AI Lokal (whisper.cpp)** + unduh/batal/hapus/progres SHA-256 + edit teks kata inline (double-click) di `RoughCutPanel.tsx`.
+  - Verifikasi nyata: `release:check` lolos `12/12` file (`33/33` tes), unduh `b5907` + `ggml-tiny-q5_1.bin` (`32,152,673 bytes`, SHA-256 cocok), dan transkripsi offline `whisper-cli.exe` berhasil dalam `2,424 ms` menghasilkan timestamp perkata monotonic (`0.11s` sampai `3.54s`).
+- [x] **Task 1B (`.editah` Package, Unknown-Field Preservation & Relink Media `PRJ-001`/`PRJ-004`):**
+  - Core: `EditAhPackageManifest`, `AssetMediaStatus`, `fingerprint` di `MediaAsset`, preservasi unknown fields & unsupported effects di `normalizeProject`/`cloneAudioRack`/`cloneTranscript`, serta `relinkAssetInProject` (`packages/core/tests/project-package.test.ts`).
+  - Engine: `editah-package.ts` (PKZIP builder/reader zero-dependency + CRC32 + proteksi path traversal & decompression bomb 25 MB + `computeFileFingerprint`), update `/api/project/export` (`.editah` ZIP default, `?format=json` kompatibel), `/api/project/import` (auto-detect ZIP/JSON + `missingAssetIds`), serta route baru `GET /api/media/status` & `POST /api/media/relink/:assetId` (`packages/engine/tests/project-package.test.ts`).
+  - UI: deteksi **Offline** badge + warning banner + tombol **Relink** per asset di tab Media (`LeftToolPanel.tsx`), import langsung arsip `.editah` biner.
+  - Verifikasi nyata: `release:check` lolos `14/14` file (`38/38` tes); E2E HTTP port `4197` lulus penuh (`header=0x504B`, `3,358 bytes`, `online=False -> Relink -> affectedClips=2 -> online=True`).
+- [x] **Task 1C (Text/Shape Overlays & Basic Transform Keyframes `MOT-001/002/003`):**
+  - Core: `KeyframeEasing`, `TransformKeyframe`, `GraphicOverlayItem`, `motion-keyframes.ts` (`evaluateTransformAtOffset`, keyframe & overlay CRUD, `getActiveOverlaysAtTick`), preservasi di `normalizeProject` (`packages/core/tests/motion-overlays.test.ts`).
+  - Engine: ekspresi FFmpeg `overlay` teranimasi (`linear`/`ease-out`) + rendering `drawbox`/`drawtext` overlay sebelum `ass` caption + `overlaysRenderedCount`.
+  - UI: preview keyframe & overlay live di `ProgramMonitor.tsx`, kontrol Posisi X/Y + **Keyframe Transform** di `InspectorPanel.tsx`, panel **Layer Judul & Bentuk** (`+ Judul`, `+ Badge`) di `CaptionPanel.tsx`.
+- [x] **Task 1D (Export Queue State Machine, Cancellation & Atomic Temp Output `EXP-002`/`§9.3`):**
+  - Engine: `ExportCancelledError`, atomic temp output (`.tmp.mp4` -> `probeMediaFile`/`loudnorm` -> `rename`), `AbortSignal` cleanup, antrean FIFO sekuensial (`GET /api/export/queue`, `POST /api/export/:jobId/cancel`), status `queued | preparing | encoding | verifying | done | error | cancelled` (`packages/engine/tests/motion-export-queue.test.ts`).
+  - UI: tombol **Batalkan Export** & penanganan state `preparing`/`cancelled` di `ExportModal.tsx`.
+- [x] **Task 1E (Zero-Prerequisite Standalone Windows Installer + License Audit):**
+  - `EditAhLauncher.cs` memprioritaskan `runtime\node.exe` dan menyisipkan `runtime\` ke `PATH` agar `ffmpeg.exe`/`ffprobe.exe` terbundel dipakai otomatis.
+  - `scripts/build-windows-exe.ps1` menghasilkan installer Lean (`EditAh-Setup-v1.0.exe`, `5,249,024 bytes` / `5.01 MB`, `0x4D5A`) dan Standalone 0-prereq (`EditAh-Setup-v1.0-Standalone.exe`, `243,932,672 bytes` / `232.63 MB`, `0x4D5A`). Smoke-test stripped-`PATH` lulus (`ok=True`, `ffmpeg=9.1-full_build-www.gyan.dev`, `encoder=h264_qsv`, `/` & `/motion-studio/index.html` HTTP 200).
+  - Audit lisensi FFmpeg GPL vs LGPL dicatat di `docs/LICENSING_AND_FFMPEG_AUDIT.md`.
+- [x] **Fase 2 (Automated Corpus, Gate 0 60s Benchmark, Matrix & Pilot Kit):**
+  - `scripts/run-fase2-benchmarks.mjs` dijalankan nyata pada `Intel i5-7300U (4T)` / `15.9 GB RAM`: 5/5 aset corpus valid lulus probe, `corrupt_truncated.mp4` gagal aman tanpa crash.
+  - Gate 0 60s export (`h264_qsv`, Pro Audio Rack `-14 LUFS`, 1 Text Overlay): **`27.56s` (`2.18x` realtime)**, `24.70 MB`, **A/V sync drift `0 ms` (`0 frames @ 30fps`)**, loudness `-14.0 LUFS` / true peak `-12.6 dBTP`, RSS `69.9 -> 67.6 MB`.
+  - Whisper TTS baseline (`tiny-q5_1`): `2,267 ms`, WER `0%` (synthetic English TTS saja; corpus suara manusia Indonesia tetap perlu direkam).
+  - Dokumentasi: `docs/testing/compatibility-matrix.md` & `docs/testing/USABILITY_PILOT_5_USERS.md`.
+- [ ] **Manual Ajie (Gate 2 -> Fase 3):** Jalankan Usability Pilot 5 kreator + rekam dataset suara manusia Bahasa Indonesia untuk WER aktual + ganti FFmpeg GPL -> LGPL & pasang Code Signing sebelum rilis komersial.
+
 ## Resume Instructions
-All 4 phases (1:1 app icons, in-app brand kit, 60fps motion graphics + Motion Studio, Windows `.exe` installer, and Android `.apk` build) are complete and verified. No pending steps remain.
+Seluruh kode **Fase 0 + Task 1A–1E + Harness Fase 2** selesai dan terverifikasi (`release:check` `16/16` file, `42/42` tes; tidak ada perubahan TS pada Task 1E/Fase 2). Siap masuk pilot 5 kreator atau lanjut ke **Fase 4 / Gate 5 (Android Native Offline Kotlin + Media3/MediaCodec)**. Semua perubahan Fase 0 sampai Fase 2 belum di-commit.

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AspectRatio,
+  AssetMediaStatus,
   ESSENTIAL_SOUND_PRESETS,
   EssentialSoundPresetId,
   formatDurationShort,
@@ -8,9 +9,11 @@ import {
   LoudnessTarget,
 } from "@editah/core";
 import {
+  AlertTriangle,
   Download,
   Film,
   FolderOpen,
+  Link2,
   Music,
   Plus,
   Scissors,
@@ -25,9 +28,11 @@ import {
   VolumeX,
 } from "lucide-react";
 import {
+  fetchMediaStatus,
   generateSampleMusic,
   generateSampleVideo,
   importPortableProject,
+  relinkMediaFile,
   uploadMediaFile,
 } from "../api/engineClient";
 import { LeftTab, useEditorStore } from "../store/useEditorStore";
@@ -53,14 +58,40 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
   const openAudioRackForTrack = useEditorStore((s) => s.openAudioRackForTrack);
   const clearCache = useEditorStore((s) => s.clearCache);
   const setToast = useEditorStore((s) => s.setToast);
+  const applyRelinkedProject = useEditorStore((s) => s.applyRelinkedProject);
+  const replaceLoadedProject = useEditorStore((s) => s.replaceLoadedProject);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const relinkInputRef = useRef<HTMLInputElement>(null);
   const projectImportRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [relinkTargetId, setRelinkTargetId] = useState<string | null>(null);
+  const [mediaStatusMap, setMediaStatusMap] = useState<Record<string, AssetMediaStatus>>({});
+  const [missingMediaCount, setMissingMediaCount] = useState(0);
   const [companionInfo, setCompanionInfo] = useState<{
     lanEnabled: boolean;
     lanUrls: string[];
   } | null>(null);
+
+  const assetsKey = Object.keys(project.assets).join(",");
+
+  const refreshMediaStatus = async () => {
+    try {
+      const st = await fetchMediaStatus();
+      const map: Record<string, AssetMediaStatus> = {};
+      for (const item of st.assets) map[item.assetId] = item;
+      setMediaStatusMap(map);
+      setMissingMediaCount(st.missingCount);
+    } catch {
+      // Ignore transient status error
+    }
+  };
+
+  useEffect(() => {
+    if (leftTab === "media") {
+      void refreshMediaStatus();
+    }
+  }, [leftTab, assetsKey]);
 
   useEffect(() => {
     if (leftTab !== "project") return;
@@ -78,14 +109,50 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
     if (!file) return;
     setBusy(true);
     try {
-      const text = await file.text();
-      await importPortableProject(text);
-      setToast({ kind: "success", text: "Proyek .editah berhasil diimpor. Memuat ulang..." });
-      setTimeout(() => window.location.reload(), 600);
+      const res = await importPortableProject(file);
+      replaceLoadedProject(res.project);
+      const missingCount = res.missingAssetIds?.length ?? 0;
+      if (missingCount > 0) {
+        setLeftTab("media");
+        setToast({
+          kind: "info",
+          text: `Proyek diimpor. ${missingCount} media offline siap di-Relink di tab Media.`,
+        });
+      } else {
+        setToast({ kind: "success", text: "Paket proyek .editah berhasil diimpor." });
+      }
+      void refreshMediaStatus();
     } catch (err) {
       setToast({
         kind: "error",
         text: err instanceof Error ? err.message : "Gagal mengimpor file proyek.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRelinkFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const targetId = relinkTargetId;
+    setRelinkTargetId(null);
+    if (!file || !targetId) return;
+    setBusy(true);
+    try {
+      const res = await relinkMediaFile(targetId, file);
+      applyRelinkedProject(res.project, targetId, res.peaks);
+      await refreshMediaStatus();
+      setToast({
+        kind: res.durationClamped ? "info" : "success",
+        text: res.durationWarning
+          ? `Relink berhasil (${res.affectedClipCount} klip). ${res.durationWarning}`
+          : `Relink berhasil (${res.affectedClipCount} klip tetap utuh di timeline).`,
+      });
+    } catch (err) {
+      setToast({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Gagal melakukan relink media.",
       });
     } finally {
       setBusy(false);
@@ -220,6 +287,13 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
               onChange={(e) => void handleFileChange(e)}
               className="hidden"
             />
+            <input
+              ref={relinkInputRef}
+              type="file"
+              accept="video/*,audio/*,image/*"
+              onChange={(e) => void handleRelinkFileChange(e)}
+              className="hidden"
+            />
             <div className="flex flex-col gap-2">
               <button
                 type="button"
@@ -252,6 +326,23 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
               </button>
             </div>
 
+            {missingMediaCount > 0 && (
+              <div
+                data-testid="offline-media-banner"
+                className="flex items-start gap-2 rounded-lg border p-2.5 text-[11px]"
+                style={{
+                  borderColor: "var(--warning)",
+                  backgroundColor: "var(--warning-soft)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: "var(--warning)" }} aria-hidden="true" />
+                <span>
+                  {missingMediaCount} media offline/hilang. Klik <strong>Relink</strong> untuk menghubungkan file pengganti tanpa merusak timeline.
+                </span>
+              </div>
+            )}
+
             {assets.length === 0 ? (
               <div
                 className="rounded-lg border border-dashed p-5 text-center space-y-1.5"
@@ -271,42 +362,78 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
               </div>
             ) : (
               <ul className="space-y-2" aria-label="Daftar media proyek">
-                {assets.map((asset) => (
-                  <li
-                    key={asset.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border p-2.5"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border)",
-                    }}
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold">{asset.name}</p>
-                      <p
-                        className="mt-0.5 text-[11px] font-mono tabular-nums"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {formatDurationShort(asset.durationTicks)}
-                        {asset.width && asset.height ? ` | ${asset.width}x${asset.height}` : ""}
-                        {asset.isVfr ? " | VFR" : ""}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => addAssetOnTimeline(asset.id)}
-                      title={`Tambahkan ${asset.name} ke timeline`}
-                      aria-label={`Tambahkan ${asset.name} ke timeline`}
-                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-hover)]"
+                {assets.map((asset) => {
+                  const status = mediaStatusMap[asset.id];
+                  const isOffline = status ? !status.online : false;
+                  return (
+                    <li
+                      key={asset.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border p-2.5"
                       style={{
-                        borderColor: "var(--border)",
-                        color: "var(--text-primary)",
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: isOffline ? "var(--warning)" : "var(--border)",
                       }}
                     >
-                      <Plus className="h-3 w-3" aria-hidden="true" />
-                      <span>Pakai</span>
-                    </button>
-                  </li>
-                ))}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-xs font-semibold">{asset.name}</p>
+                          {isOffline && (
+                            <span
+                              className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase"
+                              style={{ backgroundColor: "var(--warning-soft)", color: "var(--warning)" }}
+                            >
+                              Offline
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className="mt-0.5 text-[11px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {formatDurationShort(asset.durationTicks)}
+                          {asset.width && asset.height ? ` | ${asset.width}x${asset.height}` : ""}
+                          {asset.isVfr ? " | VFR" : ""}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`relink-btn-${asset.id}`}
+                          onClick={() => {
+                            setRelinkTargetId(asset.id);
+                            relinkInputRef.current?.click();
+                          }}
+                          title={isOffline ? "Hubungkan ulang file yang hilang" : "Relink / ganti file sumber"}
+                          aria-label={`Relink ${asset.name}`}
+                          className="inline-flex h-8 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                          style={{
+                            borderColor: isOffline ? "var(--warning)" : "var(--border)",
+                            backgroundColor: isOffline ? "var(--warning-soft)" : "transparent",
+                            color: isOffline ? "var(--warning)" : "var(--text-secondary)",
+                          }}
+                        >
+                          <Link2 className="h-3 w-3" aria-hidden="true" />
+                          {isOffline && <span>Relink</span>}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addAssetOnTimeline(asset.id)}
+                          title={`Tambahkan ${asset.name} ke timeline`}
+                          aria-label={`Tambahkan ${asset.name} ke timeline`}
+                          className="inline-flex h-8 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-hover)]"
+                          style={{
+                            borderColor: "var(--border)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          <Plus className="h-3 w-3" aria-hidden="true" />
+                          <span>Pakai</span>
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </>

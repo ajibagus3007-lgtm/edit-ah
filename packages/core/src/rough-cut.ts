@@ -12,6 +12,7 @@ import {
   RoughCutConfig,
   RoughCutPacingId,
   TimelineClip,
+  TranscriptSegment,
   TranscriptWord,
 } from "./schema.js";
 import { MIN_CLIP_DURATION_TICKS, secondsToTicks } from "./timebase.js";
@@ -564,8 +565,244 @@ export function editTranscriptWordText(
   const word = nextTr.words.find((w) => w.id === wordId);
   if (!word) return project;
   word.text = cleaned;
+  word.manuallyEdited = true;
   nextTr.updatedAt = new Date().toISOString();
   return setAssetTranscript(project, nextTr);
+}
+
+/**
+ * Preserves explicit manual word text corrections and manual cut markers
+ * when re-running transcription on the same asset.
+ */
+export function mergeManualTranscriptEdits(
+  previous: AssetTranscript | undefined,
+  fresh: AssetTranscript
+): AssetTranscript {
+  if (!previous || previous.words.length === 0 || fresh.words.length === 0) {
+    return fresh;
+  }
+  const next = cloneTranscript(fresh);
+  const toleranceTicks = secondsToTicks(0.5);
+  const protectedPrev = previous.words.filter(
+    (w) => w.manuallyEdited === true || w.status === "cut-manual"
+  );
+  if (protectedPrev.length === 0) return next;
+
+  const usedPrevIds = new Set<string>();
+
+  for (const w of next.words) {
+    const winStart = w.startTicks - toleranceTicks;
+    const winEnd = w.endTicks + toleranceTicks;
+    const freshMid = (w.startTicks + w.endTicks) / 2;
+
+    let best: TranscriptWord | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+
+    for (const prev of protectedPrev) {
+      if (usedPrevIds.has(prev.id)) continue;
+      const prevMid = (prev.startTicks + prev.endTicks) / 2;
+      if (prevMid < winStart || prevMid > winEnd) continue;
+      const dist = Math.abs(prevMid - freshMid);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = prev;
+      }
+    }
+
+    if (!best) continue;
+    usedPrevIds.add(best.id);
+
+    if (best.manuallyEdited) {
+      w.text = best.text;
+      w.manuallyEdited = true;
+    }
+    if (best.status === "cut-manual") {
+      w.status = "cut-manual";
+      w.reason = best.reason ?? "Dipotong manual";
+    }
+  }
+
+  return next;
+}
+
+interface WhisperJsonToken {
+  text?: string;
+  offsets?: { from?: number; to?: number };
+  p?: number;
+}
+
+interface WhisperJsonSegment {
+  text?: string;
+  offsets?: { from?: number; to?: number };
+  tokens?: WhisperJsonToken[];
+}
+
+function isWhisperSpecialToken(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (/^\[_[^\]]*\]$/.test(trimmed)) return true;
+  if (/^\[[A-Z0-9_\s]+\]$/.test(trimmed)) return true;
+  if (/^<\|[^>]*\|>$/.test(trimmed)) return true;
+  return false;
+}
+
+function toSafeTicks(ms: number | undefined): number {
+  if (!Number.isFinite(ms)) return 0;
+  return Math.max(0, secondsToTicks((ms as number) / 1000));
+}
+
+/**
+ * Parses `whisper-cli -ojf` JSON output into an EditAh! AssetTranscript
+ * with clean whole-word timestamps in timeline ticks (240,000 ticks/sec).
+ */
+export function parseWhisperCppJsonToTranscript(
+  raw: unknown,
+  assetId: string,
+  language: "id" | "en" | "id-en" = "id"
+): AssetTranscript {
+  const root = raw as { transcription?: WhisperJsonSegment[] } | null;
+  const rawSegs = Array.isArray(root?.transcription) ? root.transcription : [];
+
+  const segments: TranscriptSegment[] = [];
+  const words: TranscriptWord[] = [];
+  let cursorTicks = 0;
+  const minWordTicks = Math.max(1200, Math.round(secondsToTicks(0.04)));
+
+  for (const seg of rawSegs) {
+    const segStartMs = seg.offsets?.from ?? 0;
+    const segEndMs = seg.offsets?.to ?? segStartMs;
+    const segStartTicks = toSafeTicks(segStartMs);
+    const segEndTicks = Math.max(segStartTicks + minWordTicks, toSafeTicks(segEndMs));
+    const segId = makeUniqueId("seg");
+    const segWords: TranscriptWord[] = [];
+
+    if (Array.isArray(seg.tokens) && seg.tokens.length > 0) {
+      let current: {
+        text: string;
+        startTicks: number;
+        endTicks: number;
+        probSum: number;
+        probCount: number;
+      } | null = null;
+
+      const flushCurrent = () => {
+        if (!current) return;
+        const cleaned = current.text.trim();
+        if (cleaned.length > 0 && !isWhisperSpecialToken(cleaned)) {
+          const prevEnd = segWords.length > 0
+            ? segWords[segWords.length - 1].endTicks
+            : segStartTicks;
+          const start = Math.max(prevEnd, current.startTicks);
+          const end = Math.max(start + minWordTicks, current.endTicks);
+          segWords.push({
+            id: makeUniqueId("w"),
+            text: cleaned,
+            startTicks: start,
+            endTicks: end,
+            confidence:
+              current.probCount > 0
+                ? Number(clamp(current.probSum / current.probCount, 0.05, 1).toFixed(3))
+                : 0.85,
+            status: "keep",
+            segmentId: segId,
+          });
+        }
+        current = null;
+      };
+
+      for (const tok of seg.tokens) {
+        const rawText = typeof tok.text === "string" ? tok.text : "";
+        if (isWhisperSpecialToken(rawText)) continue;
+
+        const tokStart = toSafeTicks(tok.offsets?.from ?? segStartMs);
+        const tokEnd = Math.max(tokStart + minWordTicks, toSafeTicks(tok.offsets?.to ?? segEndMs));
+        const prob = typeof tok.p === "number" && Number.isFinite(tok.p) ? tok.p : 0.85;
+        const startsNewWord = /^\s/.test(rawText);
+        const piece = rawText.replace(/^\s+/, "");
+        if (!piece) continue;
+
+        if (!current || startsNewWord) {
+          flushCurrent();
+          current = {
+            text: piece,
+            startTicks: tokStart,
+            endTicks: tokEnd,
+            probSum: prob,
+            probCount: 1,
+          };
+        } else {
+          // Attach subword token or trailing punctuation to previous word
+          current.text += piece;
+          current.endTicks = Math.max(current.endTicks, tokEnd);
+          current.probSum += prob;
+          current.probCount += 1;
+        }
+      }
+      flushCurrent();
+    }
+
+    // Fallback: proportional distribution across segment offsets when tokens absent
+    if (segWords.length === 0) {
+      const cleanedSeg = String(seg.text ?? "")
+        .replace(/\[[^\]]*\]/g, " ")
+        .replace(/<\|[^>]*\|>/g, " ")
+        .trim();
+      const parts = cleanedSeg.split(/\s+/).filter(Boolean);
+      if (parts.length > 0) {
+        const totalChars = Math.max(1, parts.reduce((acc, p) => acc + p.length, 0));
+        const span = Math.max(minWordTicks * parts.length, segEndTicks - segStartTicks);
+        let pos = segStartTicks;
+        for (const p of parts) {
+          const share = Math.max(minWordTicks, Math.round((p.length / totalChars) * span));
+          segWords.push({
+            id: makeUniqueId("w"),
+            text: p,
+            startTicks: pos,
+            endTicks: pos + share,
+            confidence: 0.78,
+            status: "keep",
+            segmentId: segId,
+          });
+          pos += share;
+        }
+      }
+    }
+
+    if (segWords.length === 0) continue;
+
+    const realStart = segWords[0].startTicks;
+    const realEnd = segWords[segWords.length - 1].endTicks;
+
+    if (realStart > cursorTicks + secondsToTicks(0.08)) {
+      segments.push({
+        id: makeUniqueId("seg"),
+        startTicks: cursorTicks,
+        endTicks: realStart,
+        energyScore: 0.05,
+        kind: "silence",
+      });
+    }
+
+    segments.push({
+      id: segId,
+      startTicks: realStart,
+      endTicks: realEnd,
+      energyScore: 0.88,
+      kind: "speech",
+    });
+
+    words.push(...segWords);
+    cursorTicks = Math.max(cursorTicks, realEnd);
+  }
+
+  return {
+    assetId,
+    language,
+    provider: "whisper-local",
+    updatedAt: new Date().toISOString(),
+    segments,
+    words,
+  };
 }
 
 export function updateCaptionConfig(

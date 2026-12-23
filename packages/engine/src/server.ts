@@ -6,8 +6,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   alignScriptToSpeechSegments,
+  AssetMediaStatus,
   buildActiveCaptionBeats,
   createDefaultProject,
+  EditAhPackageManifest,
   EditAhProject,
   ExportProgress,
   ExportRequest,
@@ -18,10 +20,17 @@ import {
   MediaAsset,
   normalizeProject,
   parseSrtToTranscript,
+  relinkAssetInProject,
   validateProject,
 } from "@editah/core";
+import type { HardwareProbeResult } from "@editah/core";
 import { enforceCacheQuota, getDiskStatus } from "./disk-guard.js";
-import { exportProjectToMp4 } from "./exporter.js";
+import {
+  buildEditAhPackageBuffer,
+  computeFileFingerprint,
+  parseEditAhPackageBuffer,
+} from "./editah-package.js";
+import { ExportCancelledError, exportProjectToMp4 } from "./exporter.js";
 import { listAvailableFonts, saveUploadedFont } from "./font-manager.js";
 import { probeHardwareCapabilities } from "./hw-probe.js";
 import { listCustomLuts, saveUploadedLut } from "./lut-manager.js";
@@ -33,6 +42,15 @@ import {
   detectSpeechSegmentsWithFfmpeg,
   probeLocalWhisperAvailability,
 } from "./vad-analyzer.js";
+import {
+  cancelModelDownload,
+  deleteInstalledModel,
+  getLocalAiStatus,
+  isValidWhisperModelId,
+  resolveWhisperBinary,
+  startModelDownload,
+  transcribeMediaWithLocalWhisper,
+} from "./whisper-manager.js";
 import { extractAudioPeaks } from "./waveform.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -43,6 +61,7 @@ const PROXY_DIR = path.join(CACHE_ROOT, "proxies");
 const EXPORT_DIR = path.join(CACHE_ROOT, "exports");
 const FONTS_DIR = path.join(CACHE_ROOT, "fonts");
 const LUTS_DIR = path.join(CACHE_ROOT, "luts");
+const AI_DIR = path.join(CACHE_ROOT, "ai");
 const WORKSPACE_DIR = path.join(CACHE_ROOT, "workspace");
 const PROJECT_FILE = path.join(WORKSPACE_DIR, "project.json");
 const BACKUP_FILE = path.join(WORKSPACE_DIR, "project.bak.json");
@@ -54,6 +73,105 @@ const SERVER_START_MS = Date.now();
 const assetFileMap = new Map<string, { originalPath: string; proxyPath?: string }>();
 const waveformCache = new Map<string, number[]>();
 const exportJobs = new Map<string, ExportProgress & { outputPath?: string }>();
+const exportAbortControllers = new Map<string, AbortController>();
+interface QueuedExportTask {
+  jobId: string;
+  project: EditAhProject;
+  request: ExportRequest;
+  assetPaths: Record<string, string>;
+  outputPath: string;
+  encoder: HardwareProbeResult["bestEncoder"];
+}
+const exportQueue: QueuedExportTask[] = [];
+let activeExportJobId: string | null = null;
+
+function refreshQueuePositions(): void {
+  exportQueue.forEach((item, idx) => {
+    const job = exportJobs.get(item.jobId);
+    if (job && job.status === "queued") {
+      job.queuePosition = idx + 1;
+      job.message = `Dalam antrean export (posisi ${idx + 1})...`;
+    }
+  });
+}
+
+function processNextExportJob(): void {
+  if (activeExportJobId !== null) return;
+  const next = exportQueue.shift();
+  refreshQueuePositions();
+  if (!next) return;
+
+  const job = exportJobs.get(next.jobId);
+  if (!job || job.status === "cancelled") {
+    processNextExportJob();
+    return;
+  }
+
+  activeExportJobId = next.jobId;
+  const controller = new AbortController();
+  exportAbortControllers.set(next.jobId, controller);
+  job.status = "preparing";
+  job.queuePosition = 0;
+  job.progress = 2;
+  job.message = "Menyiapkan render...";
+
+  void exportProjectToMp4({
+    project: next.project,
+    request: next.request,
+    assetPaths: next.assetPaths,
+    outputPath: next.outputPath,
+    encoder: next.encoder,
+    fontsDir: FONTS_DIR,
+    lutsDir: LUTS_DIR,
+    signal: controller.signal,
+    onStage: (stage, progress, message) => {
+      const cur = exportJobs.get(next.jobId);
+      if (cur && cur.status !== "cancelled") {
+        cur.status = stage;
+        cur.progress = progress;
+        cur.message = message;
+      }
+    },
+  })
+    .then((result) => {
+      const cur = exportJobs.get(next.jobId);
+      if (cur && cur.status !== "cancelled") {
+        exportJobs.set(next.jobId, {
+          ...cur,
+          status: "done",
+          progress: 100,
+          message: "Export selesai dan terverifikasi.",
+          result,
+          outputPath: next.outputPath,
+        });
+      }
+    })
+    .catch((err) => {
+      const cur = exportJobs.get(next.jobId);
+      if (err instanceof ExportCancelledError || controller.signal.aborted) {
+        exportJobs.set(next.jobId, {
+          jobId: next.jobId,
+          status: "cancelled",
+          progress: cur?.progress ?? 0,
+          message: "Export dibatalkan.",
+          cancelledAt: new Date().toISOString(),
+        });
+      } else {
+        exportJobs.set(next.jobId, {
+          jobId: next.jobId,
+          status: "error",
+          progress: 0,
+          message: "Export gagal.",
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    })
+    .finally(() => {
+      exportAbortControllers.delete(next.jobId);
+      activeExportJobId = null;
+      processNextExportJob();
+    });
+}
 
 async function ensureDirs(): Promise<void> {
   await Promise.all([
@@ -289,7 +407,7 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
     if (method === "OPTIONS") {
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
+        "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type,X-File-Name",
       });
       res.end();
@@ -342,30 +460,91 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-+|-+$/g, "") || "editah-project";
-        const body = JSON.stringify(project, null, 2);
+
+        if (url.searchParams.get("format") === "json") {
+          const body = JSON.stringify(project, null, 2);
+          res.writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${safeBase}.editah.json"`,
+            "Cache-Control": "no-store",
+          });
+          res.end(body);
+          return;
+        }
+
+        const zipBuf = buildEditAhPackageBuffer(project, "0.1.0");
         res.writeHead(200, {
-          "Content-Type": "application/json; charset=utf-8",
-          "Content-Disposition": `attachment; filename="${safeBase}.editah.json"`,
+          "Content-Type": "application/zip",
+          "Content-Length": String(zipBuf.length),
+          "Content-Disposition": `attachment; filename="${safeBase}.editah"`,
           "Cache-Control": "no-store",
         });
-        res.end(body);
+        res.end(zipBuf);
         return;
       }
 
       if (method === "POST" && url.pathname === "/api/project/import") {
-        const payload = await readJsonBody<{ project?: EditAhProject } | EditAhProject>(req);
-        const rawProject =
-          payload && typeof payload === "object" && "project" in payload && payload.project
-            ? payload.project
-            : (payload as EditAhProject);
-        const normalized = normalizeProject(rawProject);
-        const validation = validateProject(normalized);
-        if (!validation.valid) {
-          sendJson(res, 400, { error: validation.errors.join(" ") });
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        const rawBuf = Buffer.concat(chunks);
+        if (rawBuf.length === 0) {
+          sendJson(res, 400, { error: "File proyek kosong." });
           return;
         }
+
+        let normalized: EditAhProject;
+        let manifest: EditAhPackageManifest | undefined;
+
+        if (rawBuf.length >= 2 && rawBuf[0] === 0x50 && rawBuf[1] === 0x4b) {
+          try {
+            const parsed = parseEditAhPackageBuffer(rawBuf);
+            normalized = parsed.project;
+            manifest = parsed.manifest;
+          } catch (err) {
+            sendJson(res, 400, {
+              error: err instanceof Error ? err.message : "Arsip .editah tidak valid.",
+            });
+            return;
+          }
+        } else {
+          let payload: { project?: EditAhProject } | EditAhProject;
+          try {
+            payload = JSON.parse(rawBuf.toString("utf8")) as { project?: EditAhProject } | EditAhProject;
+          } catch {
+            sendJson(res, 400, { error: "Format JSON proyek tidak valid." });
+            return;
+          }
+          const rawProject =
+            payload && typeof payload === "object" && "project" in payload && payload.project
+              ? payload.project
+              : (payload as EditAhProject);
+          normalized = normalizeProject(rawProject);
+          const validation = validateProject(normalized);
+          if (!validation.valid) {
+            sendJson(res, 400, { error: validation.errors.join(" ") });
+            return;
+          }
+        }
+
         await saveProjectAtomic(normalized);
-        sendJson(res, 200, { ok: true, project: normalized });
+
+        const missingAssetIds: string[] = [];
+        for (const assetId of Object.keys(normalized.assets)) {
+          const entry = assetFileMap.get(assetId);
+          if (!entry) {
+            missingAssetIds.push(assetId);
+            continue;
+          }
+          const exists = await fs.stat(entry.originalPath).then((s) => s.isFile()).catch(() => false);
+          if (!exists) {
+            assetFileMap.delete(assetId);
+            missingAssetIds.push(assetId);
+          }
+        }
+
+        sendJson(res, 200, { ok: true, project: normalized, manifest, missingAssetIds });
         return;
       }
 
@@ -397,6 +576,7 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           assetId,
           "Sample Talking Head (6d).mp4"
         );
+        asset.fingerprint = await computeFileFingerprint(outputPath);
         assetFileMap.set(assetId, { originalPath: outputPath });
         const peaks = await extractAudioPeaks(outputPath, 180);
         waveformCache.set(assetId, peaks);
@@ -413,10 +593,153 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           assetId,
           "Sample Musik Ambient (6d).m4a"
         );
+        asset.fingerprint = await computeFileFingerprint(outputPath);
         assetFileMap.set(assetId, { originalPath: outputPath });
         const peaks = await extractAudioPeaks(outputPath, 180);
         waveformCache.set(assetId, peaks);
         sendJson(res, 200, { asset, peaks });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/media/status") {
+        const project = await loadProjectFromDisk();
+        const statuses: AssetMediaStatus[] = [];
+        let missingCount = 0;
+
+        for (const asset of Object.values(project.assets)) {
+          const entry = assetFileMap.get(asset.id);
+          let online = false;
+          let missingReason: string | undefined;
+          if (!entry) {
+            missingReason = "File sumber tidak ditemukan di penyimpanan lokal.";
+          } else {
+            const exists = await fs.stat(entry.originalPath).then((s) => s.isFile()).catch(() => false);
+            if (exists) {
+              online = true;
+            } else {
+              assetFileMap.delete(asset.id);
+              missingReason = "File sumber telah dipindahkan atau dihapus.";
+            }
+          }
+          if (!online) missingCount += 1;
+          statuses.push({
+            assetId: asset.id,
+            name: asset.name,
+            kind: asset.kind,
+            online,
+            sizeBytes: asset.sizeBytes,
+            fingerprint: asset.fingerprint,
+            ...(missingReason ? { missingReason } : {}),
+          });
+        }
+
+        sendJson(res, 200, { assets: statuses, missingCount });
+        return;
+      }
+
+      if (method === "POST" && url.pathname.startsWith("/api/media/relink/")) {
+        const assetId = decodeURIComponent(url.pathname.replace("/api/media/relink/", "")).trim();
+        const safeId = assetId.replace(/[^a-zA-Z0-9_-]/g, "");
+        if (!safeId || safeId !== assetId) {
+          sendJson(res, 400, { error: "ID asset tidak valid." });
+          return;
+        }
+        const project = await loadProjectFromDisk();
+        const existing = project.assets[assetId];
+        if (!existing) {
+          sendJson(res, 404, { error: "Asset tidak ditemukan dalam proyek." });
+          return;
+        }
+
+        const rawName = decodeURIComponent(
+          String(req.headers["x-file-name"] ?? existing.name ?? `${assetId}.mp4`)
+        );
+        const safeExt = path.extname(rawName).toLowerCase() || ".mp4";
+        const destPath = path.join(MEDIA_DIR, `${assetId}${safeExt}`);
+        const tmpPath = `${destPath}.relink.tmp`;
+
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        const buffer = Buffer.concat(chunks);
+        if (buffer.byteLength === 0) {
+          sendJson(res, 400, { error: "File pengganti kosong." });
+          return;
+        }
+
+        await fs.writeFile(tmpPath, buffer);
+        let probed: MediaAsset;
+        try {
+          probed = await probeMediaFile(tmpPath, assetId, path.basename(rawName));
+        } catch (err) {
+          await fs.unlink(tmpPath).catch(() => {});
+          sendJson(res, 400, {
+            error: err instanceof Error ? err.message : "File pengganti tidak dapat dibaca.",
+          });
+          return;
+        }
+
+        const force = url.searchParams.get("force") === "1";
+        if (!force && probed.kind !== existing.kind) {
+          await fs.unlink(tmpPath).catch(() => {});
+          sendJson(res, 400, {
+            error: `Jenis media tidak cocok (asal: ${existing.kind}, pengganti: ${probed.kind}).`,
+          });
+          return;
+        }
+
+        // Remove previous source file if extension changed & drop stale proxy
+        const prevEntry = assetFileMap.get(assetId);
+        if (prevEntry && prevEntry.originalPath !== destPath) {
+          await fs.unlink(prevEntry.originalPath).catch(() => {});
+        }
+        if (prevEntry?.proxyPath) {
+          await fs.unlink(prevEntry.proxyPath).catch(() => {});
+        }
+
+        await fs.rename(tmpPath, destPath);
+        probed.fingerprint = await computeFileFingerprint(destPath);
+        assetFileMap.set(assetId, { originalPath: destPath });
+
+        let peaks: number[] = [];
+        if (probed.hasAudio) {
+          peaks = await extractAudioPeaks(destPath, 200);
+          waveformCache.set(assetId, peaks);
+        }
+
+        const relinked = relinkAssetInProject(project, assetId, probed);
+        await saveProjectAtomic(relinked.project);
+
+        if (probed.kind === "video") {
+          void ensureProxyForAsset({
+            assetId,
+            sourcePath: destPath,
+            proxyDir: PROXY_DIR,
+            hwEncoder: hw.bestEncoder,
+            isVfr: probed.isVfr,
+            sourceHeight: probed.height,
+          }).then((out) => {
+            if (out.proxyPath) {
+              const entry = assetFileMap.get(assetId);
+              if (entry) entry.proxyPath = out.proxyPath;
+            }
+          });
+        }
+
+        const durationWarning = relinked.durationClamped
+          ? "Durasi file pengganti lebih pendek; ujung klip disesuaikan otomatis."
+          : undefined;
+
+        sendJson(res, 200, {
+          ok: true,
+          asset: relinked.project.assets[assetId],
+          project: relinked.project,
+          peaks,
+          affectedClipCount: relinked.affectedClipCount,
+          durationClamped: relinked.durationClamped,
+          ...(durationWarning ? { durationWarning } : {}),
+        });
         return;
       }
 
@@ -440,6 +763,7 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         await fs.writeFile(destPath, buffer);
 
         const asset = await probeMediaFile(destPath, assetId, path.basename(rawName));
+        asset.fingerprint = await computeFileFingerprint(destPath);
         assetFileMap.set(assetId, { originalPath: destPath });
 
         let peaks: number[] = [];
@@ -499,15 +823,50 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         return;
       }
 
+      if (method === "GET" && url.pathname === "/api/ai/models") {
+        const status = await getLocalAiStatus(AI_DIR);
+        sendJson(res, 200, status);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/ai/models/download") {
+        const payload = await readJsonBody<{ modelId?: string }>(req);
+        const modelId = String(payload.modelId ?? "");
+        if (!isValidWhisperModelId(modelId)) {
+          sendJson(res, 400, { error: "ID model Whisper tidak valid." });
+          return;
+        }
+        const started = startModelDownload(AI_DIR, modelId);
+        sendJson(res, started.started ? 202 : 409, started);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/ai/models/cancel") {
+        const status = cancelModelDownload();
+        sendJson(res, 200, { ok: true, status });
+        return;
+      }
+
+      if (method === "DELETE" && url.pathname.startsWith("/api/ai/models/")) {
+        const modelId = decodeURIComponent(url.pathname.replace("/api/ai/models/", "")).trim();
+        const result = await deleteInstalledModel(AI_DIR, modelId);
+        sendJson(res, result.deleted ? 200 : 404, result);
+        return;
+      }
+
       if (method === "GET" && url.pathname === "/api/transcription/status") {
-        const [whisper, fonts] = await Promise.all([
+        const [pathWhisper, aiStatus, fonts] = await Promise.all([
           probeLocalWhisperAvailability(),
+          getLocalAiStatus(AI_DIR),
           listAvailableFonts(FONTS_DIR),
         ]);
+        const managedBin = await resolveWhisperBinary(AI_DIR);
+        const installedModels = aiStatus.models.filter((m) => m.installed).map((m) => m.id);
         sendJson(res, 200, {
           vadReady: true,
-          whisperLocalAvailable: whisper.whisperLocalAvailable,
-          whisperBinaryPath: whisper.binaryPath,
+          whisperLocalAvailable: managedBin.installed || pathWhisper.whisperLocalAvailable,
+          whisperBinaryPath: managedBin.binaryPath ?? pathWhisper.binaryPath,
+          installedModels,
           systemFonts: fonts.systemFonts,
           customFonts: fonts.customFonts,
         });
@@ -517,7 +876,9 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
       if (method === "POST" && url.pathname === "/api/transcription/analyze") {
         const payload = await readJsonBody<{
           assetId: string;
-          mode?: "vad-sample" | "vad-script" | "srt-import";
+          mode?: "whisper-local" | "vad-sample" | "vad-script" | "srt-import";
+          modelId?: string;
+          language?: "id" | "en" | "auto";
           scriptText?: string;
           srtText?: string;
           silenceThresholdDb?: number;
@@ -529,6 +890,32 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           return;
         }
         const mode = payload.mode ?? "vad-sample";
+        if (mode === "whisper-local") {
+          const requestedModel = String(payload.modelId ?? "small-q5_1");
+          if (!isValidWhisperModelId(requestedModel)) {
+            sendJson(res, 400, { error: "ID model Whisper tidak valid." });
+            return;
+          }
+          try {
+            const result = await transcribeMediaWithLocalWhisper({
+              aiRoot: AI_DIR,
+              mediaPath: entry.originalPath,
+              assetId: payload.assetId,
+              modelId: requestedModel,
+              language: payload.language ?? "id",
+            });
+            sendJson(res, 200, {
+              transcript: result.transcript,
+              inferenceMs: result.inferenceMs,
+              modelId: result.modelId,
+            });
+          } catch (err) {
+            sendJson(res, 400, {
+              error: err instanceof Error ? err.message : "Gagal menjalankan transkripsi Whisper lokal.",
+            });
+          }
+          return;
+        }
         if (mode === "srt-import") {
           const srtText = String(payload.srtText ?? "").trim();
           if (!srtText) {
@@ -670,52 +1057,59 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           assetPaths[id] = entry.originalPath;
         }
 
-        exportJobs.set(jobId, {
+        const queuedEntry: QueuedExportTask = {
           jobId,
-          status: "queued",
-          progress: 0,
-          message: "Export masuk antrean...",
-          outputPath,
-        });
-
-        void exportProjectToMp4({
           project: normalized,
           request: payload.request,
           assetPaths,
           outputPath,
           encoder: payload.request.preferredEncoder ?? hw.bestEncoder,
-          fontsDir: FONTS_DIR,
-          lutsDir: LUTS_DIR,
-          onProgress: (progress, message) => {
-            const job = exportJobs.get(jobId);
-            if (job) {
-              job.status = progress >= 95 ? "verifying" : "encoding";
-              job.progress = progress;
-              job.message = message;
-            }
-          },
-        })
-          .then((result) => {
-            exportJobs.set(jobId, {
-              jobId,
-              status: "done",
-              progress: 100,
-              message: "Export selesai dan terverifikasi.",
-              result,
-              outputPath,
-            });
-          })
-          .catch((err) => {
-            exportJobs.set(jobId, {
-              jobId,
-              status: "error",
-              progress: 0,
-              message: "Export gagal.",
-              error: err instanceof Error ? err.message : String(err),
-            });
-          });
+        };
+        exportJobs.set(jobId, {
+          jobId,
+          status: "queued",
+          progress: 0,
+          queuePosition: exportQueue.length + 1,
+          createdAt: new Date().toISOString(),
+          message: `Dalam antrean export (posisi ${exportQueue.length + 1})...`,
+          outputPath,
+        });
+        exportQueue.push(queuedEntry);
+        refreshQueuePositions();
+        processNextExportJob();
 
         sendJson(res, 202, { jobId });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/export/queue") {
+        const jobs = Array.from(exportJobs.values()).map(({ outputPath: _op, ...rest }) => rest);
+        sendJson(res, 200, { activeJobId: activeExportJobId, jobs });
+        return;
+      }
+
+      if (method === "POST" && url.pathname.startsWith("/api/export/") && url.pathname.endsWith("/cancel")) {
+        const jobId = url.pathname.replace("/api/export/", "").replace("/cancel", "");
+        const job = exportJobs.get(jobId);
+        if (!job) {
+          sendJson(res, 404, { error: "Job export tidak ditemukan." });
+          return;
+        }
+        if (job.status === "done" || job.status === "error" || job.status === "cancelled") {
+          sendJson(res, 200, { ok: true, job: { ...job, outputPath: undefined } });
+          return;
+        }
+        const qIdx = exportQueue.findIndex((t) => t.jobId === jobId);
+        if (qIdx >= 0) {
+          exportQueue.splice(qIdx, 1);
+          refreshQueuePositions();
+        }
+        job.status = "cancelled";
+        job.cancelledAt = new Date().toISOString();
+        job.message = "Export dibatalkan.";
+        const controller = exportAbortControllers.get(jobId);
+        if (controller) controller.abort();
+        sendJson(res, 200, { ok: true, job: { ...job, outputPath: undefined } });
         return;
       }
 
@@ -746,6 +1140,9 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           jobId: job.jobId,
           status: job.status,
           progress: job.progress,
+          queuePosition: job.queuePosition,
+          createdAt: job.createdAt,
+          cancelledAt: job.cancelledAt,
           message: job.message,
           result: job.result,
           error: job.error,

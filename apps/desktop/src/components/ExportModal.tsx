@@ -7,7 +7,7 @@ import {
   ticksToSeconds,
 } from "@editah/core";
 import { CheckCircle2, Download, X } from "lucide-react";
-import { fetchExportStatus, startExportJob } from "../api/engineClient";
+import { cancelExportJob, fetchExportStatus, startExportJob } from "../api/engineClient";
 import { useEditorStore } from "../store/useEditorStore";
 
 export function ExportModal() {
@@ -32,7 +32,9 @@ export function ExportModal() {
   }, [open, setExportModalOpen]);
 
   useEffect(() => {
-    if (!job || job.status === "done" || job.status === "error") return;
+    if (!job || job.status === "done" || job.status === "error" || job.status === "cancelled") {
+      return;
+    }
     const timer = setInterval(() => {
       void fetchExportStatus(job.jobId)
         .then((next) => setJob(next))
@@ -40,6 +42,16 @@ export function ExportModal() {
     }, 350);
     return () => clearInterval(timer);
   }, [job]);
+
+  const handleCancel = async () => {
+    if (!job) return;
+    try {
+      const updated = await cancelExportJob(job.jobId);
+      setJob(updated);
+    } catch {
+      // Ignore cancel race
+    }
+  };
 
   if (!open) return null;
 
@@ -207,24 +219,50 @@ export function ExportModal() {
           </p>
         </div>
 
-        {job && (job.status === "queued" || job.status === "encoding" || job.status === "verifying") && (
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-medium">
-              <span>{job.message}</span>
-              <span className="font-mono tabular-nums">{job.progress}%</span>
-            </div>
-            <div
-              className="h-2 w-full overflow-hidden rounded-full"
-              style={{ backgroundColor: "var(--bg-app)" }}
-            >
+        {job &&
+          (job.status === "queued" ||
+            job.status === "preparing" ||
+            job.status === "encoding" ||
+            job.status === "verifying") && (
+            <div className="space-y-2">
+              <div className="flex justify-between text-xs font-medium">
+                <span>{job.message}</span>
+                <span className="font-mono tabular-nums">{job.progress}%</span>
+              </div>
               <div
-                className="h-full rounded-full transition-all"
-                style={{
-                  width: `${Math.max(4, job.progress)}%`,
-                  backgroundColor: "var(--accent)",
-                }}
-              />
+                className="h-2 w-full overflow-hidden rounded-full"
+                style={{ backgroundColor: "var(--bg-app)" }}
+              >
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${Math.max(4, job.progress)}%`,
+                    backgroundColor: "var(--accent)",
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                data-testid="cancel-export-btn"
+                onClick={() => void handleCancel()}
+                className="flex h-8 w-full items-center justify-center rounded-md border text-xs font-semibold hover:bg-[var(--bg-hover)]"
+                style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+              >
+                Batalkan Export
+              </button>
             </div>
+          )}
+
+        {job?.status === "cancelled" && (
+          <div
+            className="rounded-lg border p-3 text-xs"
+            style={{
+              backgroundColor: "var(--warning-soft)",
+              borderColor: "var(--warning)",
+              color: "var(--text-primary)",
+            }}
+          >
+            Export dibatalkan. File sementara sudah dibersihkan otomatis.
           </div>
         )}
 
@@ -321,6 +359,8 @@ export function ExportModal() {
           disabled={
             starting ||
             totalSec <= 0.1 ||
+            job?.status === "queued" ||
+            job?.status === "preparing" ||
             job?.status === "encoding" ||
             job?.status === "verifying"
           }

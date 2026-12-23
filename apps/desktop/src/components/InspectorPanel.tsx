@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AudioChannelMode, ticksToSeconds } from "@editah/core";
+import { AudioChannelMode, KeyframeEasing, ticksToSeconds } from "@editah/core";
 import { Link2, Link2Off, Plus, Scissors, Trash2, X } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
 import { ProAudioRack } from "./ProAudioRack";
@@ -20,8 +20,12 @@ export function InspectorPanel() {
   const splitSelectedOrAtPlayhead = useEditorStore((s) => s.splitSelectedOrAtPlayhead);
   const upsertAudioKeyframe = useEditorStore((s) => s.upsertAudioKeyframe);
   const removeAudioKeyframe = useEditorStore((s) => s.removeAudioKeyframe);
+  const upsertTransformKeyframe = useEditorStore((s) => s.upsertTransformKeyframe);
+  const removeTransformKeyframe = useEditorStore((s) => s.removeTransformKeyframe);
+  const setPlayheadTicks = useEditorStore((s) => s.setPlayheadTicks);
 
   const [tab, setTab] = useState<"video" | "audio">("video");
+  const [kfEasing, setKfEasing] = useState<KeyframeEasing>("ease-out");
 
   let selectedClip = null;
   for (const track of project.tracks) {
@@ -222,6 +226,137 @@ export function InspectorPanel() {
                     }
                     className="w-full accent-[var(--accent)]"
                   />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span style={{ color: "var(--text-secondary)" }}>Posisi X</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round(selectedClip.transform.x * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Posisi X klip"
+                      min={-1}
+                      max={1}
+                      step={0.05}
+                      value={selectedClip.transform.x}
+                      onChange={(e) =>
+                        updateClip(selectedClip.id, {
+                          transform: { x: Number(e.target.value) },
+                        })
+                      }
+                      className="w-full accent-[var(--accent)]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span style={{ color: "var(--text-secondary)" }}>Posisi Y</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round(selectedClip.transform.y * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Posisi Y klip"
+                      min={-1}
+                      max={1}
+                      step={0.05}
+                      value={selectedClip.transform.y}
+                      onChange={(e) =>
+                        updateClip(selectedClip.id, {
+                          transform: { y: Number(e.target.value) },
+                        })
+                      }
+                      className="w-full accent-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+
+                {/* Transform Keyframes (MOT-003) */}
+                <div
+                  className="rounded-lg border p-2.5 space-y-2"
+                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold">Keyframe Transform</span>
+                    <select
+                      aria-label="Kurva easing keyframe"
+                      value={kfEasing}
+                      onChange={(e) => setKfEasing(e.target.value as KeyframeEasing)}
+                      className="h-6 rounded border px-1 text-[10px]"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <option value="ease-out">Ease-Out</option>
+                      <option value="linear">Linear</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="add-transform-kf-btn"
+                    onClick={() => {
+                      const relOffset = Math.max(
+                        0,
+                        Math.min(
+                          selectedClip.durationTicks,
+                          playheadTicks - selectedClip.timelineStartTicks
+                        )
+                      );
+                      upsertTransformKeyframe(
+                        selectedClip.id,
+                        relOffset,
+                        {
+                          x: selectedClip.transform.x,
+                          y: selectedClip.transform.y,
+                          scale: selectedClip.transform.scale,
+                          rotation: selectedClip.transform.rotation,
+                          opacity: selectedClip.transform.opacity,
+                        },
+                        kfEasing
+                      );
+                    }}
+                    className="flex h-7 w-full items-center justify-center gap-1 rounded border text-[11px] font-semibold hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    <span>+ Keyframe di Playhead</span>
+                  </button>
+                  {(selectedClip.transform.keyframes ?? []).length > 0 && (
+                    <ul className="space-y-1 max-h-28 overflow-y-auto">
+                      {(selectedClip.transform.keyframes ?? []).map((kf) => (
+                        <li
+                          key={kf.id}
+                          className="flex items-center justify-between rounded border px-2 py-1 text-[10px] font-mono"
+                          style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border)" }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPlayheadTicks(selectedClip.timelineStartTicks + kf.offsetTicks)
+                            }
+                            className="hover:underline"
+                          >
+                            {ticksToSeconds(kf.offsetTicks).toFixed(2)}d | X:{Math.round(kf.x * 100)}% Y:{Math.round(kf.y * 100)}% ({kf.easing})
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Hapus keyframe"
+                            onClick={() => removeTransformKeyframe(selectedClip.id, kf.id)}
+                            className="hover:opacity-75"
+                            style={{ color: "var(--danger)" }}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
             )}

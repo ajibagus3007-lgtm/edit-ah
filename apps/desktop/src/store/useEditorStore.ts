@@ -2,6 +2,7 @@ import {
   addAssetToTimeline,
   addCustomFontRecord,
   addCustomLutRecord,
+  addGraphicOverlay,
   analyzeTranscriptForRoughCut,
   applyEssentialSoundPreset,
   applyRoughCutToTimeline,
@@ -25,15 +26,21 @@ import {
   deleteClip,
   DiskStatus,
   EditAhProject,
+  editTranscriptWordText,
   EssentialSoundPresetId,
   getDimensionsForAspectRatio,
+  GraphicOverlayItem,
   HardwareProbeResult,
+  KeyframeEasing,
   MediaAsset,
+  mergeManualTranscriptEdits,
   moveClip,
   ProjectHistoryState,
   pushHistory,
   redoHistory,
   removeClipAudioKeyframe,
+  removeClipTransformKeyframe,
+  removeGraphicOverlay,
   rippleTrimToPlayhead,
   RoughCutConfig,
   secondsToTicks,
@@ -48,15 +55,18 @@ import {
   toggleClipLink,
   toggleTranscriptWord,
   Track,
+  TransformKeyframe,
   trimClipEdge,
   undoHistory,
   updateAutoDucking,
   updateCaptionConfig,
   updateClipProperties,
+  updateGraphicOverlay,
   updateRoughCutConfig,
   updateTrackAudioRack,
   updateTrackProperties,
   upsertClipAudioKeyframe,
+  upsertClipTransformKeyframe,
 } from "@editah/core";
 import { create } from "zustand";
 import {
@@ -202,6 +212,19 @@ interface EditorState {
   updateRoughCut: (patch: Partial<RoughCutConfig>, reanalyzeAssetId?: string) => void;
   runSmartStoryCut: (assetId: string) => void;
   toggleWordCut: (assetId: string, wordId: string) => void;
+  editWordText: (assetId: string, wordId: string, newText: string) => void;
+  applyRelinkedProject: (project: EditAhProject, assetId: string, peaks: number[]) => void;
+  replaceLoadedProject: (project: EditAhProject) => void;
+  upsertTransformKeyframe: (
+    clipId: string,
+    offsetTicks: number,
+    patch: Partial<Pick<TransformKeyframe, "x" | "y" | "scale" | "rotation" | "opacity">>,
+    easing?: KeyframeEasing
+  ) => void;
+  removeTransformKeyframe: (clipId: string, keyframeId: string) => void;
+  addOverlay: (item: Omit<GraphicOverlayItem, "id">) => void;
+  updateOverlay: (overlayId: string, patch: Partial<Omit<GraphicOverlayItem, "id">>) => void;
+  removeOverlay: (overlayId: string) => void;
   applyRoughCut: (assetId: string) => void;
   updateCaptions: (patch: Partial<CaptionConfig>) => void;
   addCustomFont: (font: CustomFontRecord) => void;
@@ -572,16 +595,20 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     storeAnalyzedTranscript: (assetId, transcript) => {
       const cur = get().history.present;
-      const analyzed = analyzeTranscriptForRoughCut(transcript, cur.roughCut);
+      const merged = mergeManualTranscriptEdits(cur.transcripts[assetId], transcript);
+      const analyzed = analyzeTranscriptForRoughCut(merged, cur.roughCut);
       const next = setAssetTranscript(cur, analyzed);
       commitProject(next);
+      const keptEdits = analyzed.words.filter((w) => w.manuallyEdited).length;
       set({
         toast: {
           kind: "success",
-          text: `Transkrip selesai (${analyzed.words.length} kata terdeteksi).`,
+          text:
+            keptEdits > 0
+              ? `Transkrip selesai (${analyzed.words.length} kata, ${keptEdits} koreksi manual dipertahankan).`
+              : `Transkrip selesai (${analyzed.words.length} kata terdeteksi).`,
         },
       });
-      void assetId;
     },
 
     updateRoughCut: (patch, reanalyzeAssetId) => {
@@ -612,6 +639,58 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     toggleWordCut: (assetId, wordId) => {
       const next = toggleTranscriptWord(get().history.present, assetId, wordId);
+      commitProject(next);
+    },
+
+    editWordText: (assetId, wordId, newText) => {
+      const next = editTranscriptWordText(get().history.present, assetId, wordId, newText);
+      commitProject(next);
+    },
+
+    applyRelinkedProject: (project, assetId, peaks) => {
+      commitProject(project);
+      if (peaks && peaks.length > 0) {
+        set((s) => ({ waveforms: { ...s.waveforms, [assetId]: peaks } }));
+      }
+    },
+
+    replaceLoadedProject: (project) => {
+      set({
+        history: createHistory(project),
+        selectedClipId: null,
+        playheadTicks: 0,
+        saveLabel: "Tersimpan",
+      });
+    },
+
+    upsertTransformKeyframe: (clipId, offsetTicks, patch, easing = "ease-out") => {
+      const next = upsertClipTransformKeyframe(
+        get().history.present,
+        clipId,
+        offsetTicks,
+        patch,
+        easing
+      );
+      commitProject(next);
+    },
+
+    removeTransformKeyframe: (clipId, keyframeId) => {
+      const next = removeClipTransformKeyframe(get().history.present, clipId, keyframeId);
+      commitProject(next);
+    },
+
+    addOverlay: (item) => {
+      const res = addGraphicOverlay(get().history.present, item);
+      commitProject(res.project);
+    },
+
+    updateOverlay: (overlayId, patch) => {
+      const next = updateGraphicOverlay(get().history.present, overlayId, patch);
+      commitProject(next);
+    },
+
+    removeOverlay: (overlayId) => {
+      const next = removeGraphicOverlay(get().history.present, overlayId);
       commitProject(next);
     },
 
