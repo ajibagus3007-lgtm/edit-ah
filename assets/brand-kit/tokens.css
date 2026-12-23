@@ -1,0 +1,13 @@
+:root{
+  --editah-tangerine: #FF6B1A;
+  --editah-obsidian: #111318;
+  --editah-cream: #FFFDF9;
+  --editah-violet: #6D28D9;
+  --editah-amber: #FFB703;
+  --editah-ease-enter: cubic-bezier(0.34,1.56,0.64,1);
+  --editah-ease-move: cubic-bezier(0.65,0,0.35,1);
+  --editah-ease-exit: cubic-bezier(0.4,0,1,1);
+  --editah-dur-tap: 180ms;
+  --editah-dur-enter: 360ms;
+  --editah-dur-hero: 700ms;
+}

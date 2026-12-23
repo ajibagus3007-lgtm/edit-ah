@@ -11,6 +11,7 @@ import {
   setClipMotion,
   setClipVideoFx,
   splitClipAtTick,
+  updateClipProperties,
   VIDEO_FX_CATALOG,
 } from "@editah/core";
 import {
@@ -69,7 +70,9 @@ describe("@editah/engine Creative FX, Color, LUT & Zero-Drift xfade (M4)", () =>
 
       project = setClipColorGrade(project, vClips[0].id, { lookId: "cinematic-teal" });
       project = setClipVideoFx(project, vClips[0].id, { presetId: "film-grain", intensity: 0.6 });
+      project = updateClipProperties(project, vClips[0].id, { transform: { rotation: 8, x: 0.05 } });
       project = setClipVideoFx(project, vClips[1].id, { presetId: "rgb-glitch", intensity: 0.55 });
+      project = setClipMotion(project, vClips[1].id, { presetId: "pan-left", intensity: 0.6 });
       project = setClipVideoFx(project, vClips[2].id, { presetId: "vignette", intensity: 0.65 });
       project = setClipMotion(project, vClips[2].id, { presetId: "ken-burns-in", intensity: 0.7 });
 

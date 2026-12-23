@@ -46,42 +46,32 @@ function getDefaultBoldFontArg(): string {
   return "";
 }
 
-function buildOverlayAxisExpr(
+function buildScalarKeyframeExpr(
   keyframes: TransformKeyframe[] | undefined,
-  axis: "x" | "y",
+  getter: (k: TransformKeyframe) => number,
   baseVal: number,
   tStartSec: number
 ): string {
-  const dim = axis === "x" ? "W" : "H";
-  const self = axis === "x" ? "w" : "h";
-  const center = `(${dim}-${self})/2`;
-
   if (!keyframes || keyframes.length === 0) {
-    if (Math.abs(baseVal) < 0.001) return center;
-    const shift = (baseVal * 0.5).toFixed(4);
-    return `${center}+${dim}*${shift}`;
+    return baseVal.toFixed(4);
   }
-
   const sorted = [...keyframes].sort((a, b) => a.offsetTicks - b.offsetTicks);
-  const valOf = (k: TransformKeyframe) => (axis === "x" ? k.x : k.y) * 0.5;
   const timeOf = (k: TransformKeyframe) => tStartSec + ticksToSeconds(k.offsetTicks);
-
   if (sorted.length === 1) {
-    return `${center}+${dim}*${valOf(sorted[0]).toFixed(4)}`;
+    return getter(sorted[0]).toFixed(4);
   }
 
-  // Build nested if(lt(t,ti), segExpr, ...)
-  let expr = `${valOf(sorted[sorted.length - 1]).toFixed(4)}`;
+  let expr = `${getter(sorted[sorted.length - 1]).toFixed(4)}`;
   for (let i = sorted.length - 2; i >= 0; i--) {
     const a = sorted[i];
     const b = sorted[i + 1];
     const tA = timeOf(a);
     const tB = timeOf(b);
     const dur = Math.max(0.001, tB - tA);
-    const vA = valOf(a);
-    const vB = valOf(b);
+    const vA = getter(a);
+    const vB = getter(b);
     const dv = vB - vA;
-    const p = `((t-${tA.toFixed(3)})/${dur.toFixed(3)})`;
+    const p = `clip((t-${tA.toFixed(3)})/${dur.toFixed(3)},0,1)`;
     const eased = b.easing === "ease-out" ? `(1-pow(1-${p},3))` : p;
     const segExpr =
       Math.abs(dv) < 0.0001
@@ -89,8 +79,146 @@ function buildOverlayAxisExpr(
         : `(${vA.toFixed(4)}+${dv.toFixed(4)}*${eased})`;
     expr = `if(lt(t,${tB.toFixed(3)}),${segExpr},${expr})`;
   }
-  expr = `if(lt(t,${timeOf(sorted[0]).toFixed(3)}),${valOf(sorted[0]).toFixed(4)},${expr})`;
-  return `${center}+${dim}*(${expr})`;
+  return `if(lt(t,${timeOf(sorted[0]).toFixed(3)}),${getter(sorted[0]).toFixed(4)},${expr})`;
+}
+
+function buildMotionOffsetExprs(
+  clip: TimelineClip,
+  tStartSec: number,
+  tDurSec: number
+): { xOffset: string | null; yOffset: string | null } {
+  const m = clip.motion;
+  if (!m || m.presetId === "none" || m.intensity <= 0.01) {
+    return { xOffset: null, yOffset: null };
+  }
+  const k = Math.min(1, Math.max(0, m.intensity));
+  const dur = Math.max(0.05, tDurSec);
+  const p = `clip((t-${tStartSec.toFixed(3)})/${dur.toFixed(3)},0,1)`;
+  const ease = `(0.5-0.5*cos(PI*${p}))`;
+
+  switch (m.presetId) {
+    case "pan-left":
+      return {
+        xOffset: `((0.04-0.08*${ease})*${k.toFixed(3)})`,
+        yOffset: null,
+      };
+    case "pan-right":
+      return {
+        xOffset: `((-0.04+0.08*${ease})*${k.toFixed(3)})`,
+        yOffset: null,
+      };
+    case "slide-up-reveal": {
+      const reveal = `clip(${p}*4,0,1)`;
+      return {
+        xOffset: null,
+        yOffset: `(pow(1-${reveal},3)*0.12*${k.toFixed(3)})`,
+      };
+    }
+    default:
+      return { xOffset: null, yOffset: null };
+  }
+}
+
+function buildClipZoompanFilter(
+  clip: TimelineClip,
+  dims: { width: number; height: number },
+  fps: number,
+  tDurSec: number
+): string | null {
+  const totalFrames = Math.max(2, Math.round(tDurSec * fps));
+  const kfs = clip.transform.keyframes;
+  const hasScaleKf = Boolean(
+    kfs && kfs.length >= 2 && kfs.some((k) => Math.abs(k.scale - kfs[0].scale) >= 0.01)
+  );
+  const m = clip.motion;
+  const hasZoomMotion = Boolean(
+    m &&
+      m.intensity > 0.01 &&
+      (m.presetId === "ken-burns-in" ||
+        m.presetId === "ken-burns-out" ||
+        m.presetId === "zoom-pulse")
+  );
+  if (!hasScaleKf && !hasZoomMotion) return null;
+
+  let zExpr = "1";
+  if (hasZoomMotion && m) {
+    const k = Math.min(1, Math.max(0, m.intensity)).toFixed(3);
+    const p = `clip(on/${totalFrames},0,1)`;
+    const ease = `(0.5-0.5*cos(PI*${p}))`;
+    if (m.presetId === "ken-burns-in") {
+      zExpr = `(1+0.14*${k}*${ease})`;
+    } else if (m.presetId === "ken-burns-out") {
+      zExpr = `(1+0.14*${k}*(1-${ease}))`;
+    } else if (m.presetId === "zoom-pulse") {
+      zExpr = `(1+0.10*${k}*sin(PI*${p}))`;
+    }
+  }
+  if (hasScaleKf && kfs) {
+    const baseScale = Math.max(0.25, clip.transform.scale);
+    const sorted = [...kfs].sort((a, b) => a.offsetTicks - b.offsetTicks);
+    const frameOf = (k: TransformKeyframe) => Math.round(ticksToSeconds(k.offsetTicks) * fps);
+    let kfZ = (sorted[sorted.length - 1].scale / baseScale).toFixed(4);
+    for (let i = sorted.length - 2; i >= 0; i--) {
+      const a = sorted[i];
+      const b = sorted[i + 1];
+      const fA = frameOf(a);
+      const fB = frameOf(b);
+      const df = Math.max(1, fB - fA);
+      const vA = a.scale / baseScale;
+      const vB = b.scale / baseScale;
+      const dv = vB - vA;
+      const pf = `clip((on-${fA})/${df},0,1)`;
+      const ef = b.easing === "ease-out" ? `(1-pow(1-${pf},3))` : pf;
+      const seg = Math.abs(dv) < 0.001 ? vA.toFixed(4) : `(${vA.toFixed(4)}+${dv.toFixed(4)}*${ef})`;
+      kfZ = `if(lt(on,${fB}),${seg},${kfZ})`;
+    }
+    kfZ = `if(lt(on,${frameOf(sorted[0])}),${(sorted[0].scale / baseScale).toFixed(4)},${kfZ})`;
+    zExpr = hasZoomMotion ? `(${zExpr}*${kfZ})` : kfZ;
+  }
+
+  return `zoompan=z='max(1,${zExpr})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${dims.width}x${dims.height}:fps=${fps}`;
+}
+
+function buildOverlayAxisExpr(
+  clip: TimelineClip,
+  axis: "x" | "y",
+  tStartSec: number,
+  tDurSec: number
+): string {
+  const dim = axis === "x" ? "W" : "H";
+  const self = axis === "x" ? "w" : "h";
+  const center = `(${dim}-${self})/2`;
+  const baseVal = axis === "x" ? clip.transform.x : clip.transform.y;
+  const kfs = clip.transform.keyframes;
+  const motion = buildMotionOffsetExprs(clip, tStartSec, tDurSec);
+  const mOff = axis === "x" ? motion.xOffset : motion.yOffset;
+
+  const hasKf = Boolean(kfs && kfs.length > 0);
+  const valExpr = hasKf
+    ? `(${buildScalarKeyframeExpr(kfs, (k) => (axis === "x" ? k.x : k.y) * 0.5, baseVal * 0.5, tStartSec)})`
+    : Math.abs(baseVal) >= 0.001
+      ? (baseVal * 0.5).toFixed(4)
+      : null;
+
+  if (!valExpr && !mOff) return center;
+  if (valExpr && mOff) return `${center}+${dim}*(${valExpr}+${mOff})`;
+  if (valExpr) return `${center}+${dim}*${valExpr}`;
+  return `${center}+${dim}*${mOff}`;
+}
+
+function hasAnimatedTransformForRun(clip: TimelineClip): boolean {
+  const m = clip.motion;
+  const hasMotionOffset = Boolean(
+    m &&
+      m.intensity > 0.01 &&
+      (m.presetId === "pan-left" || m.presetId === "pan-right" || m.presetId === "slide-up-reveal")
+  );
+  return (
+    Math.abs(clip.transform.x) >= 0.001 ||
+    Math.abs(clip.transform.y) >= 0.001 ||
+    Boolean(clip.transform.keyframes && clip.transform.keyframes.length > 0) ||
+    hasMotionOffset
+  );
 }
 
 function buildGraphicOverlayFilters(
@@ -291,8 +419,37 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
       );
     }
     chain.push(...buildClipColorAndFxFilters(clip, ctx.lutsDir));
+    const zpFilter = buildClipZoompanFilter(clip, dims, fps, tDur);
+    if (zpFilter) {
+      chain.push(zpFilter);
+      // zoompan resets frame timestamps to 0; restore timeline offset for non-local clips
+      if (!localPts && tStart > 0.0001) {
+        chain.push(`setpts=PTS+${tStart.toFixed(3)}/TB`);
+      }
+    }
     chain.push("format=rgba");
-    if (clip.transform.opacity < 0.999) {
+
+    const kfs = clip.transform.keyframes;
+    const hasRotKf = Boolean(
+      kfs && kfs.length >= 2 && kfs.some((k) => Math.abs(k.rotation - kfs[0].rotation) >= 0.1)
+    );
+    const hasStaticRot = Math.abs(clip.transform.rotation) >= 0.05;
+    if (hasRotKf || hasStaticRot) {
+      const rotLocalStart = localPts ? 0 : tStart;
+      const degExpr = hasRotKf
+        ? buildScalarKeyframeExpr(kfs, (k) => k.rotation, clip.transform.rotation, rotLocalStart)
+        : clip.transform.rotation.toFixed(2);
+      chain.push(`rotate=a='(${degExpr})*PI/180':c=black@0:ow=iw:oh=ih`);
+    }
+
+    const hasOpacityKf = Boolean(
+      kfs && kfs.length >= 2 && kfs.some((k) => Math.abs(k.opacity - kfs[0].opacity) >= 0.01)
+    );
+    if (hasOpacityKf) {
+      const opLocalStart = localPts ? 0 : tStart;
+      const opExpr = buildScalarKeyframeExpr(kfs, (k) => k.opacity, clip.transform.opacity, opLocalStart);
+      chain.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip(${opExpr},0,1)'`);
+    } else if (clip.transform.opacity < 0.999) {
       chain.push(`colorchannelmixer=aa=${clip.transform.opacity.toFixed(3)}`);
     }
     return chain;
@@ -335,8 +492,8 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
         const segLabel = `vseg${vLayerIdx}`;
         const nextOutLabel = `vcomp${vLayerIdx}`;
 
-        const xExpr = buildOverlayAxisExpr(clip.transform.keyframes, "x", clip.transform.x, tStart);
-        const yExpr = buildOverlayAxisExpr(clip.transform.keyframes, "y", clip.transform.y, tStart);
+        const xExpr = buildOverlayAxisExpr(clip, "x", tStart, tDur);
+        const yExpr = buildOverlayAxisExpr(clip, "y", tStart, tDur);
         filterParts.push(
           `[${inIdx}:v]${buildClipVisualChain(clip, asset.kind === "image", false).join(",")}[${segLabel}]`
         );
@@ -359,12 +516,28 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
         const asset = project.assets[clip.assetId];
         if (inIdx === null || !asset) continue;
 
-        const segLabel = `vrunseg${vLayerIdx}`;
+        const rawSegLabel = `vrunseg${vLayerIdx}`;
         const segDurSec = ticksToSeconds(clip.durationTicks);
         filterParts.push(
-          `[${inIdx}:v]${buildClipVisualChain(clip, asset.kind === "image", true).join(",")}[${segLabel}]`
+          `[${inIdx}:v]${buildClipVisualChain(clip, asset.kind === "image", true).join(",")}[${rawSegLabel}]`
         );
         vLayerIdx += 1;
+
+        let segLabel = rawSegLabel;
+        if (hasAnimatedTransformForRun(clip)) {
+          const canvasLbl = `vrunbg${vLayerIdx}`;
+          const posLbl = `vrunpos${vLayerIdx}`;
+          const lx = buildOverlayAxisExpr(clip, "x", 0, segDurSec);
+          const ly = buildOverlayAxisExpr(clip, "y", 0, segDurSec);
+          filterParts.push(
+            `color=c=black@0:s=${dims.width}x${dims.height}:r=${fps}:d=${segDurSec.toFixed(3)},format=rgba[${canvasLbl}]`
+          );
+          filterParts.push(
+            `[${canvasLbl}][${rawSegLabel}]overlay=x='${lx}':y='${ly}':shortest=0:eof_action=pass[${posLbl}]`
+          );
+          segLabel = posLbl;
+          vLayerIdx += 1;
+        }
 
         if (!accLabel) {
           accLabel = segLabel;

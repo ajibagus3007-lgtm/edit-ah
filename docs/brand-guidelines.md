@@ -1,15 +1,18 @@
 # EditAh! Visual Brand Guidelines v1.0 (Opsi 1: HORE-Inspired Playful Rounded Ligature)
 
-> **Quick Reference**
+> **Quick Reference (Official Brand Kit: `assets/brand-kit/`)**
 > - **Brand Name:** `EditAh!` (exact casing: `E` capital, `dit` lowercase, `A` capital, `h` lowercase, `!` exclamation)
 > - **Tagline:** *Semudah CapCut. Se-proper Premiere Pro. Sekencang Native di Laptop Kentang.*
 > - **Primary Color:** `#FF6B1A` (Creator Tangerine)
 > - **Core Ink / Dark Surface:** `#111318` (Obsidian Studio)
 > - **Warm Light Surface:** `#FFFDF9` (Cream Paper)
-> - **Display / Logo Typeface:** Playful Rounded Ligature (HORE-inspired; web fallback `Fredoka` / `Nunito`)
-> - **UI & Body Typeface:** `Plus Jakarta Sans`
+> - **Display / Logo Typeface:** `Fredoka 600` (traced SVG master di `assets/brand-kit/logo-svg/`)
+> - **UI & Body Typeface:** `Plus Jakarta Sans 400/600/800`
 > - **Technical / Timecode Font:** `JetBrains Mono`
+> - **Radius:** App Icon `22.3%`, Card `16px`, Pill `999px`
+> - **Motion Tokens:** `tap 180ms`, `enter 360ms`, `hero 700ms`, `stagger 140ms`; `ease-enter cubic-bezier(0.34,1.56,0.64,1)`, `ease-move cubic-bezier(0.65,0,0.35,1)`, `ease-exit cubic-bezier(0.4,0,1,1)`
 > - **Brand Voice:** Santai-Cepat, Jelas-Praktis, Ramah Kreator
+> - **Catatan Vektor:** SVG pada paket `assets/brand-kit/` ditrace dari gambar referensi; untuk cetak skala besar atau pendaftaran merek, rapikan kurva atau gunakan vektor asli dari pembuat logo.
 
 ---
 
@@ -24,17 +27,22 @@
 ### 1.2 Logo Variants & File Locations
 | Varian | File Path | Penggunaan Utama |
 |---|---|---|
-| **Full Horizontal (Light)** | `assets/logos/full-horizontal/logo-full-color.svg` | Header light mode, dokumen, slide, web |
-| **Full Horizontal (Dark)** | `assets/logos/full-horizontal/logo-reversed.svg` | Header dark mode, splash screen, video intro |
-| **App Icon Primary** | `assets/logos/icon-only/icon-full-color.svg` | App icon utama, PWA, social avatar |
-| **App Icon Reversed** | `assets/logos/icon-only/icon-reversed.svg` | Background oranye/terang atau tema gelap |
-| **Monochrome Dark** | `assets/logos/monochrome/logo-black.svg` | Cetak hitam-putih, watermark terang |
-| **Monochrome Light** | `assets/logos/monochrome/logo-white.svg` | Watermark video gelap, overlay foto |
-| **Windows Favicon** | `assets/logos/icon-only/favicon.ico` & `apps/desktop/public/favicon.ico` | Tab browser & launcher |
-| **PWA PNG Icons** | `apps/desktop/public/icons/icon-192.png` & `icon-512.png` | Home screen Android & iOS |
+| **Official Source Archive** | `assets/brand-kit/` (`logo-svg/`, `logo-png/`, `tokens.css`, `tokens.json`) | Sumber tunggal yang tidak diubah |
+| **Full Horizontal (Light)** | `assets/logos/full-horizontal/logo-full-color.svg` (`lockup-light.svg`) | Header light mode, dokumen, slide, web |
+| **Full Horizontal (Dark)** | `assets/logos/full-horizontal/logo-reversed.svg` (`lockup-dark.svg`) | Header dark mode, splash screen, video intro |
+| **Full Horizontal (Mono)** | `assets/logos/full-horizontal/logo-mono.svg` (`lockup-mono.svg`) | Lockup monokrom |
+| **Stacked (Light / Dark)** | `assets/logos/stacked/logo-stacked-{light,dark}.svg` | SplashLoader & poster vertikal |
+| **Logotype Only** | `assets/logos/logotype/logotype-{cream,obsidian,tangerine}.svg` | Teks `EditAh!` tanpa squircle |
+| **App Icon Primary** | `assets/logos/icon-only/icon-full-color.svg` (`icon-app.svg`) | App icon utama, PWA, social avatar |
+| **App Icon Glyph Cream** | `assets/logos/icon-only/icon-reversed.svg` (`icon-glyph-cream.svg`) | Foreground adaptif / latar gelap |
+| **App Icon Mono / Store** | `assets/logos/icon-only/icon-{mono,square-store}.svg` | Monokrom & store full-bleed |
+| **Monochrome Logotype** | `assets/logos/monochrome/logo-{black,white}.svg` | Watermark / cetak satu warna |
+| **Windows Favicon** | `assets/icons-1x1/windows/editah.ico` (`16,770 bytes`) | Executable, shortcut & browser `favicon.ico` |
+| **PWA PNG Icons** | `apps/desktop/public/icons/` & `apps/web/public/icons/` | Home screen Android, iOS & Desktop |
+| **Official Motion MP4s** | `assets/motion/editah-{intro-16x9,splash-9x16,loading-loop-9x16,export-selesai-9x16}.mp4` | Intro, splash, loading loop & export selesai |
 
 ### 1.3 Clear Space & Minimum Size
-- **Clear Space Minimum:** Jarak bebas di sekeliling logo penuh minimal **`1x` tinggi ikon** (tanpa teks, tombol, atau elemen lain).
+- **Clear Space Minimum:** Jarak bebas di sekeliling logo minimal **`X = 1/3` tinggi ikon** (usulan dari `assets/brand-kit/BACA-SAYA.md`).
 - **Ukuran Minimum Digital:**
   - Full Horizontal Logo: **`120px`** lebar minimum.
   - App Icon (`E▶`) Only: **`24px`** (favicon), **`32px`** (UI bar), **`180px–192px`** (mobile icon).

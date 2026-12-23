@@ -48,7 +48,8 @@ namespace EditAhSetup
             Label brand = new Label();
             brand.Text = "EditAh! Desktop v1.0";
             brand.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
-            brand.ForeColor = Color.FromArgb(255, 253, 249);
+            // Obsidian text on Tangerine per brand kit contrast rule (6.52:1 vs Cream 2.8:1)
+            brand.ForeColor = Color.FromArgb(17, 19, 24);
             brand.Location = new Point(22, 12);
             brand.AutoSize = true;
             header.Controls.Add(brand);
@@ -158,7 +159,35 @@ namespace EditAhSetup
                     "$smDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'EditAh!'\r\n" +
                     "if (-not (Test-Path $smDir)) { New-Item -ItemType Directory -Force -Path $smDir | Out-Null }\r\n" +
                     "$s = $wsh.CreateShortcut((Join-Path $smDir 'EditAh!.lnk'))\r\n" +
-                    "$s.TargetPath = $exe; $s.WorkingDirectory = $dest; $s.IconLocation = $ico; $s.Description = 'EditAh! Desktop Video Editor'; $s.Save()\r\n";
+                    "$s.TargetPath = $exe; $s.WorkingDirectory = $dest; $s.IconLocation = $ico; $s.Description = 'EditAh! Desktop Video Editor'; $s.Save()\r\n" +
+                    "$uninstallPs = @'\r\n" +
+                    "$ErrorActionPreference = 'SilentlyContinue'\r\n" +
+                    "Get-Process -Name 'EditAh' | Stop-Process -Force\r\n" +
+                    "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*EditAh*server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\r\n" +
+                    "$dest = '" + installDir.Replace("'", "''") + "'\r\n" +
+                    "Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) 'EditAh!.lnk') -Force\r\n" +
+                    "Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'EditAh!') -Recurse -Force\r\n" +
+                    "Remove-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EditAh' -Recurse -Force\r\n" +
+                    "$cmd = \"timeout /t 2 /nobreak >nul & rmdir /s /q `\"$dest`\"\"\r\n" +
+                    "Start-Process -FilePath 'cmd.exe' -ArgumentList \"/c $cmd\" -WindowStyle Hidden\r\n" +
+                    "'@\r\n" +
+                    "$unPsPath = Join-Path $dest 'Uninstall-EditAh.ps1'\r\n" +
+                    "Set-Content -Path $unPsPath -Value $uninstallPs -Encoding UTF8\r\n" +
+                    "$unCmdPath = Join-Path $dest 'Uninstall-EditAh.cmd'\r\n" +
+                    "Set-Content -Path $unCmdPath -Value \"@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `\"%~dp0Uninstall-EditAh.ps1`\"`r`necho EditAh! berhasil dihapus.`r`n\" -Encoding ASCII\r\n" +
+                    "$sizeBytes = (Get-ChildItem -Path $dest -Recurse -File | Measure-Object -Property Length -Sum).Sum\r\n" +
+                    "$sizeKb = [int][Math]::Max(1, [Math]::Round($sizeBytes / 1024))\r\n" +
+                    "$regPath = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EditAh'\r\n" +
+                    "New-Item -Path $regPath -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'EditAh! Desktop' -PropertyType String -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'DisplayVersion' -Value '1.0.0' -PropertyType String -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'Publisher' -Value 'Ajie Bagus Maulana' -PropertyType String -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'InstallLocation' -Value $dest -PropertyType String -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'DisplayIcon' -Value $ico -PropertyType String -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'UninstallString' -Value (\"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `\"$unPsPath`\"\") -PropertyType String -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null\r\n" +
+                    "New-ItemProperty -Path $regPath -Name 'EstimatedSize' -Value $sizeKb -PropertyType DWord -Force | Out-Null\r\n";
 
                 File.WriteAllText(scriptPath, extractScript);
 
@@ -197,7 +226,7 @@ namespace EditAhSetup
                 }
 
                 MessageBox.Show(
-                    "EditAh! v1.0 berhasil dipasang di:\n" + installDir + "\n\nShortcut Desktop dan Start Menu siap digunakan.",
+                    "EditAh! v1.0 berhasil dipasang di:\n" + installDir + "\n\nShortcut Desktop dan Start Menu siap digunakan.\nBisa di-uninstall kapan saja lewat Control Panel / Settings > Installed Apps.",
                     "EditAh! Setup Selesai",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information

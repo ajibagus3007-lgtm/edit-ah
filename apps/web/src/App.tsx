@@ -152,10 +152,13 @@ export default function App() {
   return (
     <div className="min-h-[100dvh] flex flex-col">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-panel)] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-sm font-extrabold text-[var(--accent-ink)]">
-            EditAh!
-          </span>
+        <div className="flex items-center gap-2.5">
+          <img
+            src={theme === "light" ? "/icons/lockup-light.svg" : "/icons/lockup-dark.svg"}
+            alt="EditAh!"
+            className="h-7 w-auto shrink-0 select-none"
+            draggable={false}
+          />
           <span className="text-sm font-bold">Web Companion</span>
           <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
             macOS / iOS / Browser
@@ -389,6 +392,18 @@ export default function App() {
           </div>
         </div>
       </main>
+      <span
+        aria-hidden="true"
+        className="fixed bottom-1.5 right-2.5 z-20 pointer-events-none select-none font-medium tracking-wide whitespace-nowrap"
+        style={{
+          fontSize: "8pt",
+          lineHeight: 1.1,
+          opacity: 0.1,
+          color: "var(--text-primary)",
+        }}
+      >
+        EditAh! By Ajie Bagus Maulana
+      </span>
     </div>
   );
 }

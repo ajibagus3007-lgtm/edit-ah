@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+/* Official EditAh! brand kit tokens (assets/brand-kit/tokens.css) */
+:root {
+  --editah-tangerine: #FF6B1A;
+  --editah-obsidian: #111318;
+  --editah-cream: #FFFDF9;
+  --editah-violet: #6D28D9;
+  --editah-amber: #FFB703;
+  --editah-ease-enter: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --editah-ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+  --editah-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --editah-dur-tap: 180ms;
+  --editah-dur-enter: 360ms;
+  --editah-dur-hero: 700ms;
+  --editah-stagger: 140ms;
+}
+
 :root,
 [data-theme="dark"] {
   --bg-app: #0d0f14;
@@ -8,10 +24,10 @@
   --border: #272c36;
   --text-primary: #f4f4f5;
   --text-secondary: #a1a1aa;
-  --accent: #ff6b1a;
+  --accent: #FF6B1A;
   --accent-soft: rgba(255, 107, 26, 0.16);
   --accent-ink: #111318;
-  --warning: #ffb703;
+  --warning: #FFB703;
   --warning-soft: rgba(255, 183, 3, 0.14);
   --success: #22c55e;
   --success-soft: rgba(34, 197, 94, 0.14);
@@ -20,17 +36,18 @@
 }
 
 [data-theme="light"] {
-  --bg-app: #f3f4f6;
-  --bg-panel: #fffdf9;
+  --bg-app: #eceff4;
+  --bg-panel: #FFFDF9;
   --bg-elevated: #f8fafc;
-  --border: #cbd5e1;
+  --border: #cdd3de;
   --text-primary: #111318;
   --text-secondary: #52525b;
-  --accent: #d95209;
-  --accent-soft: rgba(217, 82, 9, 0.12);
-  --accent-ink: #ffffff;
+  /* Accessible darker orange for UI text/buttons (Cream on #FF6B1A is 2.8:1) */
+  --accent: #c2410c;
+  --accent-soft: rgba(255, 107, 26, 0.12);
+  --accent-ink: #FFFDF9;
   --warning: #92400e;
-  --warning-soft: rgba(217, 119, 6, 0.14);
+  --warning-soft: rgba(255, 183, 3, 0.16);
   --success: #15803d;
   --success-soft: rgba(21, 128, 61, 0.12);
   --danger: #b91c1c;

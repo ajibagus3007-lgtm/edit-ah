@@ -41,10 +41,10 @@ export function TopBar() {
       {/* Left: Playful EditAh! Logo + editable project title */}
       <div className="flex min-w-0 items-center gap-2.5">
         <span className="hidden sm:inline-flex">
-          <EditAhLogo />
+          <EditAhLogo theme={theme} />
         </span>
         <span className="inline-flex sm:hidden">
-          <EditAhLogo compact />
+          <EditAhLogo compact theme={theme} />
         </span>
 
         <span

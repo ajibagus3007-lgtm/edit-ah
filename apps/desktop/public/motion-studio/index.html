@@ -242,15 +242,9 @@
 <body>
   <header>
     <div class="brand">
-      <svg viewBox="0 0 512 512" width="28" height="28" fill="none" aria-hidden="true">
-        <rect width="512" height="512" rx="102" fill="#FF6B1A"/>
-        <path d="M158 196C156 146 124 128 96 144C68 160 68 198 90 216C102 226 116 222 120 210" stroke="#FFFDF9" stroke-width="34" stroke-linecap="round"/>
-        <path d="M162 156H258M162 156V356M162 356H262" stroke="#FFFDF9" stroke-width="56" stroke-linecap="round"/>
-        <path d="M162 256H234" stroke="#FFFDF9" stroke-width="50" stroke-linecap="round"/>
-        <path d="M326 194L428 256L326 318Z" fill="#FFFDF9" stroke="#FFFDF9" stroke-width="22" stroke-linejoin="round"/>
-      </svg>
+      <img src="/icons/icon-full-color.svg" alt="EditAh!" width="28" height="28" style="border-radius:6px;display:block;" />
       <span>EditAh! Motion Logo Studio</span>
-      <span class="badge">OPSI 1 • 60 FPS</span>
+      <span class="badge">BRAND KIT RESMI</span>
     </div>
 
     <div class="header-actions">
@@ -273,6 +267,32 @@
       </div>
       <p class="hint" id="interaction-hint">Klik canvas untuk memicu percikan cut. Pindahkan kursor di mode Magnetic Cursor!</p>
       <div class="status-toast" id="status-toast"></div>
+
+      <div style="width:100%;max-width:960px;margin-top:8px;border-top:1px solid var(--border);padding-top:14px;">
+        <div class="section-title" style="margin-bottom:10px;">Official Brand Motion Renders (MP4)</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
+          <div style="background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;">
+            <video src="/motion-studio/videos/editah-intro-16x9.mp4" controls preload="metadata" style="width:100%;aspect-ratio:16/9;background:#090b0f;border-radius:8px;"></video>
+            <strong style="font-size:12px;">Intro 16:9 (9.0s)</strong>
+            <a class="btn" href="/motion-studio/videos/editah-intro-16x9.mp4" download="editah-intro-16x9.mp4" style="height:30px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;font-size:11px;">Unduh MP4</a>
+          </div>
+          <div style="background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;">
+            <video src="/motion-studio/videos/editah-splash-9x16.mp4" controls preload="metadata" style="width:100%;aspect-ratio:9/16;max-height:220px;background:#090b0f;border-radius:8px;"></video>
+            <strong style="font-size:12px;">Splash 9:16 (9.0s)</strong>
+            <a class="btn" href="/motion-studio/videos/editah-splash-9x16.mp4" download="editah-splash-9x16.mp4" style="height:30px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;font-size:11px;">Unduh MP4</a>
+          </div>
+          <div style="background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;">
+            <video src="/motion-studio/videos/editah-loading-loop-9x16.mp4" controls loop preload="metadata" style="width:100%;aspect-ratio:9/16;max-height:220px;background:#090b0f;border-radius:8px;"></video>
+            <strong style="font-size:12px;">Loading Loop 9:16 (2.4s)</strong>
+            <a class="btn" href="/motion-studio/videos/editah-loading-loop-9x16.mp4" download="editah-loading-loop-9x16.mp4" style="height:30px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;font-size:11px;">Unduh MP4</a>
+          </div>
+          <div style="background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;">
+            <video src="/motion-studio/videos/editah-export-selesai-9x16.mp4" controls preload="metadata" style="width:100%;aspect-ratio:9/16;max-height:220px;background:#090b0f;border-radius:8px;"></video>
+            <strong style="font-size:12px;">Export Selesai 9:16 (4.6s)</strong>
+            <a class="btn" href="/motion-studio/videos/editah-export-selesai-9x16.mp4" download="editah-export-selesai-9x16.mp4" style="height:30px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;font-size:11px;">Unduh MP4</a>
+          </div>
+        </div>
+      </div>
     </section>
 
     <aside>
@@ -928,5 +948,6 @@
       setTimeout(() => rec.stop(), 3100);
     });
   </script>
+  <div id="status-toast-wm" aria-hidden="true" style="position:fixed;bottom:6px;right:10px;font-size:8pt;opacity:0.10;color:#fffdf9;pointer-events:none;user-select:none;z-index:40;letter-spacing:0.02em;">EditAh! By Ajie Bagus Maulana</div>
 </body>
 </html>

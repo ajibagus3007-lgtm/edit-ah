@@ -78,6 +78,7 @@ function cloneProject(project: EditAhProject): EditAhProject {
       ignoredFillers: [...(project.roughCut?.ignoredFillers ?? [])],
     },
     captions: { ...project.captions },
+    overlays: (project.overlays ?? []).map((o) => ({ ...o })),
     customFonts: (project.customFonts ?? []).map((f) => ({ ...f })),
     customLuts: (project.customLuts ?? []).map((l) => ({ ...l })),
     tracks: project.tracks.map((t) => ({
@@ -85,7 +86,12 @@ function cloneProject(project: EditAhProject): EditAhProject {
       ...(t.audioRack ? { audioRack: cloneAudioRack(t.audioRack) } : {}),
       clips: t.clips.map((c) => ({
         ...c,
-        transform: { ...c.transform },
+        transform: {
+          ...c.transform,
+          ...(c.transform.keyframes
+            ? { keyframes: c.transform.keyframes.map((k) => ({ ...k })) }
+            : {}),
+        },
         audio: {
           ...c.audio,
           keyframes: c.audio.keyframes ? c.audio.keyframes.map((k) => ({ ...k })) : [],
@@ -637,7 +643,10 @@ export function updateClipProperties(
     clip.transform = {
       ...clip.transform,
       ...patch.transform,
+      x: clamp(patch.transform.x ?? clip.transform.x, -1, 1),
+      y: clamp(patch.transform.y ?? clip.transform.y, -1, 1),
       scale: Math.min(3, Math.max(0.25, patch.transform.scale ?? clip.transform.scale)),
+      rotation: clamp(patch.transform.rotation ?? clip.transform.rotation, -360, 360),
       opacity: Math.min(1, Math.max(0, patch.transform.opacity ?? clip.transform.opacity)),
     };
   }

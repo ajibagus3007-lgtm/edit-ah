@@ -25,6 +25,7 @@ import {
 import { getCustomFontFileUrl, getMediaStreamUrl } from "../api/engineClient";
 import { webAudioEngine } from "../audio/webAudioEngine";
 import { useEditorStore } from "../store/useEditorStore";
+import { BrandWatermark } from "./BrandWatermark";
 
 export function ProgramMonitor() {
   const project = useEditorStore((s) => s.history.present);
@@ -217,7 +218,8 @@ export function ProgramMonitor() {
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
       {/* Viewport */}
-      <div className="flex flex-1 items-center justify-center p-3 sm:p-5 min-h-[200px] overflow-hidden">
+      <div className="relative flex flex-1 items-center justify-center p-3 sm:p-5 min-h-[200px] overflow-hidden">
+        <BrandWatermark />
         <div
           className="relative flex items-center justify-center overflow-hidden rounded-md border bg-black"
           style={{

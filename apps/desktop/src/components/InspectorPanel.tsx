@@ -228,6 +228,29 @@ export function InspectorPanel() {
                   />
                 </div>
 
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span style={{ color: "var(--text-secondary)" }}>Rotasi</span>
+                    <span className="font-mono tabular-nums font-semibold">
+                      {Math.round(selectedClip.transform.rotation)}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Rotasi klip"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    value={selectedClip.transform.rotation}
+                    onChange={(e) =>
+                      updateClip(selectedClip.id, {
+                        transform: { rotation: Number(e.target.value) },
+                      })
+                    }
+                    className="w-full accent-[var(--accent)]"
+                  />
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
                     <div className="flex justify-between text-[11px]">
@@ -274,6 +297,19 @@ export function InspectorPanel() {
                     />
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateClip(selectedClip.id, {
+                      transform: { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 },
+                    })
+                  }
+                  className="flex h-7 w-full items-center justify-center rounded border text-[11px] font-semibold hover:bg-[var(--bg-hover)]"
+                  style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}
+                >
+                  Reset Transform
+                </button>
 
                 {/* Transform Keyframes (MOT-003) */}
                 <div

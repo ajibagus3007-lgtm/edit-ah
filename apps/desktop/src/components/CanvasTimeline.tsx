@@ -22,6 +22,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
+import { eventHasFiles, importDroppedFiles } from "../lib/mediaDrop";
 
 const RULER_HEIGHT = 24;
 const TRACK_HEIGHT = 44;
@@ -81,11 +82,14 @@ export function CanvasTimeline() {
   const moveClipTo = useEditorStore((s) => s.moveClipTo);
   const updateTrack = useEditorStore((s) => s.updateTrack);
   const upsertAudioKeyframe = useEditorStore((s) => s.upsertAudioKeyframe);
+  const importAssetAtStart = useEditorStore((s) => s.importAssetAtStart);
+  const setToast = useEditorStore((s) => s.setToast);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const [viewportW, setViewportW] = useState(800);
+  const [dragOverTimeline, setDragOverTimeline] = useState(false);
 
   const totalSec = Math.max(
     12,
@@ -748,12 +752,75 @@ export function CanvasTimeline() {
           </div>
         </div>
 
-        {/* Scrollable 60fps Canvas */}
+        {/* Scrollable 60fps Canvas with drag-and-drop file import */}
         <div
           ref={scrollRef}
-          className="flex-1 overflow-x-auto overflow-y-auto"
-          style={{ backgroundColor: "var(--bg-canvas)" }}
+          data-testid="timeline-dropzone"
+          className="relative flex-1 overflow-x-auto overflow-y-auto"
+          style={{
+            backgroundColor: "var(--bg-canvas)",
+            outline: dragOverTimeline ? "2px dashed var(--accent)" : "none",
+            outlineOffset: "-3px",
+          }}
+          onDragEnter={(e) => {
+            if (!eventHasFiles(e)) return;
+            e.preventDefault();
+            setDragOverTimeline(true);
+          }}
+          onDragOver={(e) => {
+            if (!eventHasFiles(e)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            setDragOverTimeline(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            setDragOverTimeline(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setDragOverTimeline(false);
+            if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = e.clientX - rect.left + e.currentTarget.scrollLeft;
+            const rawTicks = secondsToTicks(Math.max(0, relX / Math.max(10, zoomPxPerSec)));
+            const snapCandidates = [
+              0,
+              playheadTicks,
+              ...project.tracks.flatMap((t) =>
+                t.clips.flatMap((c) => [c.timelineStartTicks, c.timelineStartTicks + c.durationTicks])
+              ),
+            ];
+            const targetTicks = snapEnabled
+              ? snapTicksToGrid(rawTicks, snapCandidates, secondsToTicks(0.18))
+              : rawTicks;
+            void importDroppedFiles({
+              files: e.dataTransfer.files,
+              onImported: (asset, peaks) => {
+                const trackId =
+                  asset.kind === "audio"
+                    ? "a2-music"
+                    : asset.kind === "image"
+                      ? "v2-overlay"
+                      : "v1-main";
+                importAssetAtStart(asset, peaks, trackId, targetTicks);
+              },
+              onToast: setToast,
+            });
+          }}
         >
+          {dragOverTimeline && (
+            <div
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-xs font-bold"
+              style={{
+                backgroundColor: "var(--accent-soft)",
+                color: "var(--accent)",
+              }}
+            >
+              Lepas file untuk langsung menaruh klip di timeline
+            </div>
+          )}
           <canvas
             ref={canvasRef}
             data-testid="timeline-canvas"

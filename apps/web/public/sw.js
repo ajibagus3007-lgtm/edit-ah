@@ -1,7 +1,17 @@
-const CACHE_NAME = "editah-web-companion-v1";
+const CACHE_NAME = "editah-web-companion-v2";
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(["/", "/index.html", "/manifest.webmanifest"]))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll([
+        "/",
+        "/index.html",
+        "/favicon.ico",
+        "/manifest.webmanifest",
+        "/icons/icon-full-color.svg",
+        "/icons/lockup-dark.svg",
+        "/icons/lockup-light.svg"
+      ])
+    )
   );
   self.skipWaiting();
 });

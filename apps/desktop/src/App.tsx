@@ -9,6 +9,7 @@ import { ProgramMonitor } from "./components/ProgramMonitor";
 import { SplashLoader } from "./components/SplashLoader";
 import { TopBar } from "./components/TopBar";
 import { LeftTab, useEditorStore } from "./store/useEditorStore";
+import { eventHasFiles, importDroppedFiles } from "./lib/mediaDrop";
 
 const TAB_TITLES: Record<LeftTab, string> = {
   media: "Media",
@@ -27,9 +28,11 @@ export function App() {
   const setLeftTab = useEditorStore((s) => s.setLeftTab);
 
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [windowFileDrag, setWindowFileDrag] = useState(false);
 
   const bootstrap = useEditorStore((s) => s.bootstrap);
   const setToast = useEditorStore((s) => s.setToast);
+  const importAsset = useEditorStore((s) => s.importAsset);
 
   const handleMobileTab = (tab: LeftTab) => {
     if (mobileSheetOpen && leftTab === tab) {
@@ -149,9 +152,45 @@ export function App() {
 
   return (
     <div
-      className="flex h-[100dvh] w-full flex-col overflow-hidden"
+      className="relative flex h-[100dvh] w-full flex-col overflow-hidden"
       style={{ backgroundColor: "var(--bg-app)", color: "var(--text-primary)" }}
+      onDragEnter={(e) => {
+        if (!eventHasFiles(e)) return;
+        e.preventDefault();
+        setWindowFileDrag(true);
+      }}
+      onDragOver={(e) => {
+        if (!eventHasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={(e) => {
+        if (e.relatedTarget !== null) return;
+        setWindowFileDrag(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setWindowFileDrag(false);
+        if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+        void importDroppedFiles({
+          files: e.dataTransfer.files,
+          onImported: (asset, peaks) => importAsset(asset, peaks, true),
+          onToast: setToast,
+        });
+      }}
     >
+      {windowFileDrag && (
+        <div
+          className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-xl border-2 border-dashed text-sm font-bold"
+          style={{
+            borderColor: "var(--accent)",
+            backgroundColor: "rgba(17, 19, 24, 0.78)",
+            color: "#FFFDF9",
+          }}
+        >
+          Lepas file video, audio, atau gambar untuk impor ke EditAh!
+        </div>
+      )}
       <TopBar />
 
       {/* Desktop: classic 3-column CapCut/Premiere workbench */}

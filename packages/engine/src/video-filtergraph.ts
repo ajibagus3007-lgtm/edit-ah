@@ -125,13 +125,13 @@ export function hasClipCreativeTreatment(clip: TimelineClip): boolean {
 
 export function computeEffectiveClipScale(clip: TimelineClip): number {
   let scale = clip.transform.scale;
+  // Pan presets need subtle overscan so horizontal motion never reveals empty edges.
+  // Ken Burns & Zoom Pulse are now animated frame-by-frame via zoompan in exporter.ts.
   if (
     clip.motion &&
-    (clip.motion.presetId === "ken-burns-in" ||
-      clip.motion.presetId === "ken-burns-out" ||
-      clip.motion.presetId === "zoom-pulse")
+    (clip.motion.presetId === "pan-left" || clip.motion.presetId === "pan-right")
   ) {
-    scale *= 1 + 0.08 * Math.min(1, Math.max(0, clip.motion.intensity));
+    scale *= 1 + 0.1 * Math.min(1, Math.max(0, clip.motion.intensity));
   }
   return Math.min(3, Math.max(0.25, scale));
 }

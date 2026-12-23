@@ -33,8 +33,8 @@ import {
   generateSampleVideo,
   importPortableProject,
   relinkMediaFile,
-  uploadMediaFile,
 } from "../api/engineClient";
+import { eventHasFiles, importDroppedFiles } from "../lib/mediaDrop";
 import { LeftTab, useEditorStore } from "../store/useEditorStore";
 import { CaptionPanel } from "./CaptionPanel";
 import { CloudAccountCard } from "./CloudAccountCard";
@@ -66,6 +66,7 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
   const relinkInputRef = useRef<HTMLInputElement>(null);
   const projectImportRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [dragOverMedia, setDragOverMedia] = useState(false);
   const [relinkTargetId, setRelinkTargetId] = useState<string | null>(null);
   const [mediaStatusMap, setMediaStatusMap] = useState<Record<string, AssetMediaStatus>>({});
   const [missingMediaCount, setMissingMediaCount] = useState(0);
@@ -164,18 +165,32 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
   const audioTracks = project.tracks.filter((t) => t.kind === "audio");
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
     setBusy(true);
     try {
-      const { asset, peaks } = await uploadMediaFile(file);
-      importAsset(asset, peaks, true);
-      setToast({ kind: "success", text: `"${asset.name}" diimpor ke timeline.` });
-    } catch (err) {
-      setToast({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Gagal mengimpor file.",
+      await importDroppedFiles({
+        files,
+        onImported: (asset, peaks) => importAsset(asset, peaks, true),
+        onToast: setToast,
+      });
+    } finally {
+      e.target.value = "";
+      setBusy(false);
+    }
+  };
+
+  const handleMediaDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverMedia(false);
+    if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+    setBusy(true);
+    try {
+      await importDroppedFiles({
+        files: e.dataTransfer.files,
+        onImported: (asset, peaks) => importAsset(asset, peaks, true),
+        onToast: setToast,
       });
     } finally {
       setBusy(false);
@@ -280,10 +295,29 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
       {/* Scrollable panel body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
         {leftTab === "media" && (
-          <>
+          <div
+            className="space-y-3"
+            onDragEnter={(e) => {
+              if (!eventHasFiles(e)) return;
+              e.preventDefault();
+              setDragOverMedia(true);
+            }}
+            onDragOver={(e) => {
+              if (!eventHasFiles(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              setDragOverMedia(true);
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+              setDragOverMedia(false);
+            }}
+            onDrop={(e) => void handleMediaDrop(e)}
+          >
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               accept="video/*,audio/*,image/*"
               onChange={(e) => void handleFileChange(e)}
               className="hidden"
@@ -295,6 +329,23 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
               onChange={(e) => void handleRelinkFileChange(e)}
               className="hidden"
             />
+            <div
+              data-testid="media-dropzone"
+              className="rounded-lg border border-dashed p-3 text-center transition-colors"
+              style={{
+                borderColor: dragOverMedia ? "var(--accent)" : "var(--border)",
+                backgroundColor: dragOverMedia ? "var(--accent-soft)" : "var(--bg-app)",
+              }}
+            >
+              <p className="text-[11px] font-semibold" style={{ color: dragOverMedia ? "var(--accent)" : "var(--text-primary)" }}>
+                {dragOverMedia
+                  ? "Lepas file sekarang untuk impor!"
+                  : "Tarik & lepas file video, audio, atau gambar ke sini"}
+              </p>
+              <p className="mt-0.5 text-[10px]" style={{ color: "var(--text-muted)" }}>
+                Mendukung banyak file sekaligus (.mp4, .mov, .mp3, .wav, .png, .jpg)
+              </p>
+            </div>
             <div className="flex flex-col gap-2">
               <button
                 type="button"
@@ -437,7 +488,7 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
                 })}
               </ul>
             )}
-          </>
+          </div>
         )}
 
         {leftTab === "roughcut" && <RoughCutPanel />}

@@ -9,6 +9,7 @@ import {
 import { CheckCircle2, Download, X } from "lucide-react";
 import { cancelExportJob, fetchExportStatus, startExportJob } from "../api/engineClient";
 import { useEditorStore } from "../store/useEditorStore";
+import { BrandWatermark } from "./BrandWatermark";
 
 export function ExportModal() {
   const open = useEditorStore((s) => s.exportModalOpen);
@@ -103,7 +104,7 @@ export function ExportModal() {
       onClick={() => setExportModalOpen(false)}
     >
       <div
-        className="w-full max-w-md rounded-[10px] border p-5 space-y-4"
+        className="relative w-full max-w-md rounded-[10px] border p-5 pb-7 space-y-4"
         style={{
           backgroundColor: "var(--bg-panel)",
           borderColor: "var(--border)",
@@ -374,6 +375,7 @@ export function ExportModal() {
           <Download className="h-4 w-4" aria-hidden="true" />
           <span>{starting ? "Menyiapkan..." : "Mulai Export MP4"}</span>
         </button>
+        <BrandWatermark />
       </div>
     </div>
   );

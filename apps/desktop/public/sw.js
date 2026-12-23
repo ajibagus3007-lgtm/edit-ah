@@ -1,5 +1,15 @@
-const CACHE_NAME = "editah-shell-v1";
-const SHELL_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icons/icon-full-color.svg"];
+const CACHE_NAME = "editah-shell-v2";
+const SHELL_ASSETS = [
+  "/",
+  "/index.html",
+  "/favicon.ico",
+  "/manifest.webmanifest",
+  "/icons/icon-full-color.svg",
+  "/icons/lockup-dark.svg",
+  "/icons/lockup-light.svg",
+  "/icons/lockup-stacked-dark.svg",
+  "/icons/lockup-stacked-light.svg"
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
