@@ -162,6 +162,6 @@ Bikin video makin cepat.`;
     const assOut = generateAssFromBeats(beats, project.captions, 720, 1280);
     expect(assOut).toContain("[V4+ Styles]");
     expect(assOut).toContain("Dialogue: 0,");
-    expect(assOut).toContain("{\\c&H0003B7FF\\fscx108\\fscy108}");
+    expect(assOut).toContain("{\\c&H0003B7FF\\fscx114\\fscy114\\t(0,90,\\fscx106\\fscy106)}");
   });
 });

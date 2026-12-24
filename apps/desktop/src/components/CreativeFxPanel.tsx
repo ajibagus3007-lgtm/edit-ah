@@ -6,17 +6,20 @@ import {
   createDefaultColorGrade,
   createDefaultMotion,
   createDefaultVideoFx,
+  getDefaultSfxIdForTransition,
   MOTION_PRESET_CATALOG,
   TimelineClip,
   TRANSITION_CATALOG,
+  TransitionCategory,
   TransitionType,
   VIDEO_FX_CATALOG,
 } from "@editah/core";
-import { Layers, Palette, Sparkles, Upload } from "lucide-react";
+import { Film, Layers, Palette, Sparkles, Upload, Volume2, Wand2 } from "lucide-react";
 import { uploadCubeLut } from "../api/engineClient";
 import { useEditorStore } from "../store/useEditorStore";
+import { CreatorStylesAndPolishTab, MotionBrollTab } from "./MotionBrollPanel";
 
-type FxSubTab = "transitions" | "fx" | "color";
+type FxSubTab = "transitions" | "fx" | "color" | "broll" | "gaya";
 
 export function CreativeFxPanel() {
   const project = useEditorStore((s) => s.history.present);
@@ -25,6 +28,8 @@ export function CreativeFxPanel() {
 
   const applyClipTransition = useEditorStore((s) => s.applyClipTransition);
   const applyAllTransitions = useEditorStore((s) => s.applyAllTransitions);
+  const clearTransitionSfx = useEditorStore((s) => s.clearTransitionSfx);
+  const sfxCatalog = useEditorStore((s) => s.sfxCatalog);
   const applyClipVideoFx = useEditorStore((s) => s.applyClipVideoFx);
   const applyClipColor = useEditorStore((s) => s.applyClipColor);
   const applyClipMotion = useEditorStore((s) => s.applyClipMotion);
@@ -35,8 +40,32 @@ export function CreativeFxPanel() {
   const [subTab, setSubTab] = useState<FxSubTab>("transitions");
   const [selectedTransition, setSelectedTransition] = useState<TransitionType>("smoothleft");
   const [transitionDur, setTransitionDur] = useState(0.35);
+  const [transCategory, setTransCategory] = useState<"all" | TransitionCategory>("all");
+  const [transQuery, setTransQuery] = useState("");
+  const [autoSfxEnabled, setAutoSfxEnabled] = useState(true);
+  const [sfxOverride, setSfxOverride] = useState<string>("auto");
   const [busy, setBusy] = useState(false);
   const lutInputRef = useRef<HTMLInputElement>(null);
+
+  const effectiveSfxId =
+    sfxOverride === "auto" ? getDefaultSfxIdForTransition(selectedTransition) : sfxOverride;
+
+  const previewSfx = (sfxId: string) => {
+    const found = sfxCatalog.find((s) => s.id === sfxId);
+    const fileName = found?.fileName ?? `${sfxId}.m4a`;
+    const audio = new Audio(`/sfx/${encodeURIComponent(fileName)}`);
+    audio.volume = 0.65;
+    void audio.play().catch(() => undefined);
+  };
+
+  const filteredTransitions = TRANSITION_CATALOG.filter((item) => {
+    if (transCategory !== "all" && item.category !== transCategory) return false;
+    if (transQuery.trim()) {
+      const q = transQuery.toLowerCase();
+      return item.name.toLowerCase().includes(q) || item.type.toLowerCase().includes(q);
+    }
+    return true;
+  });
 
   // Target selected video clip -> else video clip under playhead -> else first V1 clip
   const mainTrack = project.tracks.find((t) => t.role === "main");
@@ -59,30 +88,71 @@ export function CreativeFxPanel() {
       null;
   }
 
-  if (!targetClip) {
+  const isClipDependent = subTab === "transitions" || subTab === "fx" || subTab === "color";
+
+  const subTabBar = (
+    <div
+      className="grid grid-cols-5 gap-0.5 rounded-md border p-0.5"
+      style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border)" }}
+    >
+      {(
+        [
+          { id: "transitions" as const, label: "Transisi", icon: Layers },
+          { id: "fx" as const, label: "Efek", icon: Sparkles },
+          { id: "color" as const, label: "Warna", icon: Palette },
+          { id: "broll" as const, label: "B-Roll", icon: Film },
+          { id: "gaya" as const, label: "Gaya", icon: Wand2 },
+        ]
+      ).map((item) => {
+        const Icon = item.icon;
+        const active = subTab === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            data-testid={`fx-subtab-${item.id}`}
+            onClick={() => setSubTab(item.id)}
+            className="flex h-10 flex-col items-center justify-center gap-0.5 rounded text-[9px] font-semibold transition-colors"
+            style={{
+              backgroundColor: active ? "var(--accent-soft)" : "transparent",
+              color: active ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            <Icon className="h-3 w-3" aria-hidden="true" />
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (isClipDependent && !targetClip) {
     return (
-      <div
-        className="rounded-lg border border-dashed p-5 text-center space-y-1.5"
-        style={{ borderColor: "var(--border)", backgroundColor: "var(--bg-app)" }}
-      >
-        <p className="text-xs font-semibold">Belum ada klip video</p>
-        <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-muted)" }}>
-          Tambahkan video di tab Media untuk mengatur transisi scene, efek ala CapCut, warna, dan LUT .cube.
-        </p>
+      <div className="space-y-3" data-testid="creative-fx-panel">
+        {subTabBar}
+        <div
+          className="rounded-lg border border-dashed p-5 text-center space-y-1.5"
+          style={{ borderColor: "var(--border)", backgroundColor: "var(--bg-app)" }}
+        >
+          <p className="text-xs font-semibold">Belum ada klip video</p>
+          <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-muted)" }}>
+            Tambahkan video di tab Media untuk mengatur transisi, efek, dan warna. Tab B-Roll &amp; Gaya sudah siap dipakai langsung.
+          </p>
+        </div>
       </div>
     );
   }
 
-  const fx = targetClip.videoFx ?? createDefaultVideoFx();
-  const color = targetClip.colorGrade ?? createDefaultColorGrade();
-  const motion = targetClip.motion ?? createDefaultMotion();
-  const chroma = targetClip.chromaKey ?? createDefaultChromaKey();
+  const fx = targetClip?.videoFx ?? createDefaultVideoFx();
+  const color = targetClip?.colorGrade ?? createDefaultColorGrade();
+  const motion = targetClip?.motion ?? createDefaultMotion();
+  const chroma = targetClip?.chromaKey ?? createDefaultChromaKey();
   const sceneBoundaryCount = Math.max(0, (mainTrack?.clips.length ?? 0) - 1);
 
   const handleLutUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
+    if (!file || !targetClip) return;
     setBusy(true);
     try {
       const lut = await uploadCubeLut(file);
@@ -100,52 +170,27 @@ export function CreativeFxPanel() {
 
   return (
     <div className="space-y-3" data-testid="creative-fx-panel">
+      {/* 5 clean sub-tabs */}
+      {subTabBar}
+
+      {subTab === "broll" && <MotionBrollTab />}
+      {subTab === "gaya" && <CreatorStylesAndPolishTab />}
+
       {/* Target clip pill */}
-      <div
-        className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[11px]"
-        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
-      >
-        <span className="shrink-0" style={{ color: "var(--text-muted)" }}>
-          Target:
-        </span>
-        <span className="truncate font-semibold">{targetClip.label}</span>
-      </div>
+      {isClipDependent && targetClip && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[11px]"
+          style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
+        >
+          <span className="shrink-0" style={{ color: "var(--text-muted)" }}>
+            Target:
+          </span>
+          <span className="truncate font-semibold">{targetClip.label}</span>
+        </div>
+      )}
 
-      {/* 3 clean sub-tabs */}
-      <div
-        className="grid grid-cols-3 gap-1 rounded-md border p-1"
-        style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border)" }}
-      >
-        {(
-          [
-            { id: "transitions" as const, label: "Transisi", icon: Layers },
-            { id: "fx" as const, label: "Efek", icon: Sparkles },
-            { id: "color" as const, label: "Warna", icon: Palette },
-          ]
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = subTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={`fx-subtab-${item.id}`}
-              onClick={() => setSubTab(item.id)}
-              className="flex h-7 items-center justify-center gap-1 rounded text-[11px] font-semibold transition-colors"
-              style={{
-                backgroundColor: active ? "var(--accent-soft)" : "transparent",
-                color: active ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              <Icon className="h-3 w-3" aria-hidden="true" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* SUBTAB 1: TRANSISI */}
-      {subTab === "transitions" && (
+      {/* SUBTAB 1: TRANSISI (58 Native + Auto-SFX CC0) */}
+      {subTab === "transitions" && targetClip && (
         <div className="space-y-2.5">
           <div
             className="rounded-lg border p-2.5 space-y-2"
@@ -167,14 +212,66 @@ export function CreativeFxPanel() {
               />
             </div>
 
+            {/* Auto-SFX CC0 Selector */}
+            <div className="space-y-1.5 rounded border p-2" style={{ borderColor: "var(--border)", backgroundColor: "var(--bg-app)" }}>
+              <label className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1">
+                  <Volume2 className="h-3 w-3" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                  <span>Auto-SFX (CC0 Gratis)</span>
+                </span>
+                <input
+                  type="checkbox"
+                  data-testid="auto-sfx-toggle"
+                  checked={autoSfxEnabled}
+                  onChange={(e) => setAutoSfxEnabled(e.target.checked)}
+                  className="accent-[var(--accent)]"
+                />
+              </label>
+              <div className="flex items-center gap-1">
+                <select
+                  aria-label="Pilih efek suara transisi"
+                  value={sfxOverride}
+                  onChange={(e) => setSfxOverride(e.target.value)}
+                  className="h-7 min-w-0 flex-1 rounded border px-1.5 text-[10px]"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <option value="auto">Otomatis ({effectiveSfxId})</option>
+                  {sfxCatalog.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label} ({s.durationSec}s)
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => previewSfx(effectiveSfxId)}
+                  title="Dengar preview SFX"
+                  className="h-7 shrink-0 rounded border px-2 text-[10px] font-semibold hover:bg-[var(--bg-hover)]"
+                  style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+                >
+                  Cek
+                </button>
+              </div>
+              <p className="text-[9px] leading-snug" style={{ color: "var(--text-muted)" }}>
+                Otomatis ditempatkan ke track <strong>A3 SFX</strong> tersinkron tepat di titik potong.
+              </p>
+            </div>
+
             <button
               type="button"
               data-testid="apply-all-transitions-btn"
               onClick={() =>
-                applyAllTransitions({
-                  type: selectedTransition,
-                  durationSec: transitionDur,
-                })
+                applyAllTransitions(
+                  { type: selectedTransition, durationSec: transitionDur },
+                  {
+                    autoSfx: autoSfxEnabled,
+                    sfxIdOverride: sfxOverride === "auto" ? undefined : sfxOverride,
+                  }
+                )
               }
               className="flex h-8 w-full items-center justify-center rounded-md text-[11px] font-bold hover:opacity-90"
               style={{ backgroundColor: "var(--accent)", color: "var(--accent-ink)" }}
@@ -182,19 +279,31 @@ export function CreativeFxPanel() {
               Terapkan ke Semua Scene ({sceneBoundaryCount})
             </button>
 
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-3 gap-1">
               <button
                 type="button"
                 onClick={() =>
-                  applyClipTransition(targetClip.id, {
-                    type: selectedTransition,
-                    durationSec: transitionDur,
-                  })
+                  applyClipTransition(
+                    targetClip.id,
+                    { type: selectedTransition, durationSec: transitionDur },
+                    {
+                      autoSfx: autoSfxEnabled,
+                      sfxIdOverride: sfxOverride === "auto" ? undefined : sfxOverride,
+                    }
+                  )
                 }
                 className="h-7 rounded border text-[10px] font-semibold hover:bg-[var(--bg-hover)]"
                 style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
               >
-                Klip Ini Saja
+                Klip Ini
+              </button>
+              <button
+                type="button"
+                onClick={clearTransitionSfx}
+                className="h-7 rounded border text-[10px] font-semibold hover:bg-[var(--bg-hover)]"
+                style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}
+              >
+                Hapus SFX
               </button>
               <button
                 type="button"
@@ -209,8 +318,52 @@ export function CreativeFxPanel() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            {TRANSITION_CATALOG.map((item) => {
+          {/* Search & Category Filter */}
+          <input
+            type="search"
+            value={transQuery}
+            onChange={(e) => setTransQuery(e.target.value)}
+            placeholder={`Cari ${TRANSITION_CATALOG.length} transisi...`}
+            className="h-7 w-full rounded-md border px-2 text-[11px]"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border)",
+              color: "var(--text-primary)",
+            }}
+          />
+
+          <div className="flex flex-wrap gap-1">
+            {(
+              [
+                { id: "all", label: `Semua (${TRANSITION_CATALOG.length})` },
+                { id: "halus", label: "Halus" },
+                { id: "gerak", label: "Gerak" },
+                { id: "wipe", label: "Wipe" },
+                { id: "slice", label: "Slice" },
+                { id: "dinamis", label: "Dinamis" },
+              ] as const
+            ).map((cat) => {
+              const active = transCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setTransCategory(cat.id)}
+                  className="rounded-full border px-2 py-0.5 text-[9px] font-semibold"
+                  style={{
+                    borderColor: active ? "var(--accent)" : "var(--border)",
+                    backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                    color: active ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid max-h-72 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
+            {filteredTransitions.map((item) => {
               const active = selectedTransition === item.type;
               return (
                 <button
@@ -244,7 +397,7 @@ export function CreativeFxPanel() {
       )}
 
       {/* SUBTAB 2: EFEK & GERAK */}
-      {subTab === "fx" && (
+      {subTab === "fx" && targetClip && (
         <div className="space-y-3">
           <div
             className="rounded-lg border p-2.5 space-y-2"
@@ -401,7 +554,7 @@ export function CreativeFxPanel() {
       )}
 
       {/* SUBTAB 3: WARNA & LUT */}
-      {subTab === "color" && (
+      {subTab === "color" && targetClip && (
         <div className="space-y-3">
           <div
             className="rounded-lg border p-2.5 space-y-2"

@@ -13,6 +13,7 @@ import {
   EditAhProject,
   ExportProgress,
   ExportRequest,
+  FREE_GOOGLE_FONT_CATALOG,
   generateAssFromBeats,
   generateSrtFromBeats,
   getDimensionsForAspectRatio,
@@ -35,6 +36,7 @@ import { listAvailableFonts, saveUploadedFont } from "./font-manager.js";
 import { probeHardwareCapabilities } from "./hw-probe.js";
 import { listCustomLuts, saveUploadedLut } from "./lut-manager.js";
 import { probeMediaFile } from "./media-probe.js";
+import { bakeMjpegBufferToMp4 } from "./motion-broll-baker.js";
 import { ensureProxyForAsset } from "./proxy-manager.js";
 import { generateSampleMusicBed, generateSampleTalkingClip } from "./sample-generator.js";
 import {
@@ -51,7 +53,7 @@ import {
   startModelDownload,
   transcribeMediaWithLocalWhisper,
 } from "./whisper-manager.js";
-import { extractAudioPeaks } from "./waveform.js";
+import { detectAudioBeats, extractAudioPeaks } from "./waveform.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -63,6 +65,7 @@ const FONTS_DIR = path.join(CACHE_ROOT, "fonts");
 const LUTS_DIR = path.join(CACHE_ROOT, "luts");
 const AI_DIR = path.join(CACHE_ROOT, "ai");
 const WORKSPACE_DIR = path.join(CACHE_ROOT, "workspace");
+const SFX_DIR = path.join(REPO_ROOT, "assets/sfx");
 const PROJECT_FILE = path.join(WORKSPACE_DIR, "project.json");
 const BACKUP_FILE = path.join(WORKSPACE_DIR, "project.bak.json");
 const WAL_FILE = path.join(WORKSPACE_DIR, "project.wal.jsonl");
@@ -70,8 +73,13 @@ const DESKTOP_DIST = path.join(REPO_ROOT, "apps/desktop/dist");
 const MAX_WAL_BYTES = 2 * 1024 * 1024; // 2 MB cap for low-disk hygiene
 const SERVER_START_MS = Date.now();
 
-const assetFileMap = new Map<string, { originalPath: string; proxyPath?: string }>();
+const assetFileMap = new Map<
+  string,
+  { originalPath: string; proxyPath?: string; proxyRev?: number }
+>();
+let activeRamProfile: "saver" | "balanced" | "max" = "balanced";
 const waveformCache = new Map<string, number[]>();
+const beatCache = new Map<string, { bpm: number | null; beatTicks: number[] }>();
 const exportJobs = new Map<string, ExportProgress & { outputPath?: string }>();
 const exportAbortControllers = new Map<string, AbortController>();
 interface QueuedExportTask {
@@ -268,13 +276,12 @@ async function rehydrateMediaMap(): Promise<void> {
       const assetId = dotIdx > 0 ? file.slice(0, dotIdx) : file;
       const originalPath = path.join(MEDIA_DIR, file);
       const proxyPath = path.join(PROXY_DIR, `${assetId}.proxy.mp4`);
-      const hasProxy = await fs
-        .stat(proxyPath)
-        .then(() => true)
-        .catch(() => false);
+      const proxyStat = await fs.stat(proxyPath).catch(() => null);
       assetFileMap.set(assetId, {
         originalPath,
-        ...(hasProxy ? { proxyPath } : {}),
+        ...(proxyStat && proxyStat.isFile() && proxyStat.size > 1024
+          ? { proxyPath, proxyRev: Math.floor(proxyStat.mtimeMs) }
+          : {}),
       });
     }
   } catch {
@@ -317,9 +324,10 @@ async function streamFileWithRange(
   const contentType = getMimeType(filePath);
   const range = req.headers.range;
 
-  const extraHeaders: Record<string, string> = downloadName
-    ? { "Content-Disposition": `attachment; filename="${downloadName}"` }
-    : {};
+  const extraHeaders: Record<string, string> = {
+    ...(downloadName ? { "Content-Disposition": `attachment; filename="${downloadName}"` } : {}),
+    "Cache-Control": "no-store",
+  };
 
   if (range) {
     const match = range.match(/bytes=(\d+)-(\d*)/);
@@ -417,7 +425,155 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
     try {
       if (method === "GET" && url.pathname === "/api/health") {
         const disk = await getDiskStatus(CACHE_ROOT, PROXY_DIR);
-        sendJson(res, 200, { ok: true, hardware: hw, disk, cacheRoot: CACHE_ROOT });
+        sendJson(res, 200, {
+          ok: true,
+          hardware: hw,
+          disk,
+          cacheRoot: CACHE_ROOT,
+          ramProfile: activeRamProfile,
+        });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/system/ram-profile") {
+        const body = await readJsonBody<{ profile?: string }>(req);
+        if (body.profile === "saver" || body.profile === "balanced" || body.profile === "max") {
+          activeRamProfile = body.profile;
+        }
+        sendJson(res, 200, { ok: true, ramProfile: activeRamProfile });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/fonts/install-google") {
+        const body = await readJsonBody<{ fontId?: string }>(req);
+        const entry = FREE_GOOGLE_FONT_CATALOG.find((f) => f.id === body.fontId);
+        if (!entry) {
+          sendJson(res, 404, { error: "Font tidak tersedia di katalog OFL gratis." });
+          return;
+        }
+        await fs.mkdir(FONTS_DIR, { recursive: true });
+        const destPath = path.join(FONTS_DIR, entry.fileName);
+        const alreadyExists = await fs.stat(destPath).then((s) => s.isFile() && s.size > 4096).catch(() => false);
+        if (!alreadyExists) {
+          const resp = await fetch(entry.url);
+          if (!resp.ok) {
+            sendJson(res, 502, { error: `Gagal mengunduh font ${entry.familyName} (HTTP ${resp.status}).` });
+            return;
+          }
+          const arr = Buffer.from(await resp.arrayBuffer());
+          const sig = arr.subarray(0, 4).toString("hex");
+          if (arr.byteLength < 4096 || (sig !== "00010000" && arr.subarray(0, 4).toString("ascii") !== "OTTO")) {
+            sendJson(res, 502, { error: "File font yang diunduh tidak valid." });
+            return;
+          }
+          await fs.writeFile(destPath, arr);
+        }
+        sendJson(res, 200, {
+          font: {
+            id: `font-${entry.id}`,
+            familyName: entry.familyName,
+            fileName: entry.fileName,
+            createdAt: new Date().toISOString(),
+          },
+        });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/sfx/catalog") {
+        const candidates = [
+          path.join(SFX_DIR, "manifest.json"),
+          path.join(DESKTOP_DIST, "sfx", "manifest.json"),
+        ];
+        for (const p of candidates) {
+          try {
+            const raw = await fs.readFile(p, "utf8");
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(raw);
+            return;
+          } catch {
+            // Try next candidate
+          }
+        }
+        sendJson(res, 200, { name: "EditAh! SFX", count: 0, sounds: [] });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/sfx/materialize") {
+        const body = await readJsonBody<{ sfxId?: string }>(req);
+        const safeId = String(body.sfxId ?? "").replace(/[^a-z0-9-]/gi, "");
+        if (!safeId) {
+          sendJson(res, 400, { error: "ID SFX tidak valid." });
+          return;
+        }
+        const manifestCandidates = [
+          { dir: SFX_DIR, file: path.join(SFX_DIR, "manifest.json") },
+          { dir: path.join(DESKTOP_DIST, "sfx"), file: path.join(DESKTOP_DIST, "sfx", "manifest.json") },
+        ];
+        let sfxEntry: {
+          id: string;
+          label: string;
+          fileName: string;
+          durationSec: number;
+          syncAtSec: number;
+        } | null = null;
+        let srcPath = "";
+        for (const c of manifestCandidates) {
+          try {
+            const parsed = JSON.parse(await fs.readFile(c.file, "utf8")) as {
+              sounds?: Array<{
+                id: string;
+                label: string;
+                fileName: string;
+                durationSec: number;
+                syncAtSec: number;
+              }>;
+            };
+            const found = parsed.sounds?.find((s) => s.id === safeId);
+            if (found) {
+              sfxEntry = found;
+              srcPath = path.join(c.dir, path.basename(found.fileName));
+              break;
+            }
+          } catch {
+            // Try next
+          }
+        }
+        if (!sfxEntry || !srcPath) {
+          sendJson(res, 404, { error: `SFX "${safeId}" tidak ditemukan di paket lokal.` });
+          return;
+        }
+
+        const assetId = `sfx-${sfxEntry.id}`;
+        const destPath = path.join(MEDIA_DIR, `${assetId}.m4a`);
+        const exists = await fs.stat(destPath).then((s) => s.isFile() && s.size > 0).catch(() => false);
+        if (!exists) {
+          await fs.copyFile(srcPath, destPath);
+        }
+        assetFileMap.set(assetId, { originalPath: destPath });
+        const asset = await probeMediaFile(destPath, assetId, `SFX: ${sfxEntry.label}`);
+        asset.fingerprint = await computeFileFingerprint(destPath);
+        let peaks = waveformCache.get(assetId);
+        if (!peaks) {
+          peaks = await extractAudioPeaks(destPath, 80);
+          waveformCache.set(assetId, peaks);
+        }
+        sendJson(res, 200, {
+          asset,
+          peaks,
+          syncAtSec: sfxEntry.syncAtSec ?? 0,
+        });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/media/proxy-status") {
+        const statuses: Record<string, { proxyReady: boolean; proxyRev: number }> = {};
+        for (const [assetId, entry] of assetFileMap.entries()) {
+          statuses[assetId] = {
+            proxyReady: Boolean(entry.proxyPath && entry.proxyRev),
+            proxyRev: entry.proxyRev ?? 0,
+          };
+        }
+        sendJson(res, 200, { statuses, ramProfile: activeRamProfile });
         return;
       }
 
@@ -719,10 +875,15 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
             hwEncoder: hw.bestEncoder,
             isVfr: probed.isVfr,
             sourceHeight: probed.height,
+            sourceCodec: probed.codec,
+            ramProfile: activeRamProfile,
           }).then((out) => {
             if (out.proxyPath) {
               const entry = assetFileMap.get(assetId);
-              if (entry) entry.proxyPath = out.proxyPath;
+              if (entry) {
+                entry.proxyPath = out.proxyPath;
+                entry.proxyRev = out.proxyRev;
+              }
             }
           });
         }
@@ -772,7 +933,7 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           waveformCache.set(assetId, peaks);
         }
 
-        // Create background QSV proxy only for video files when disk policy allows
+        // Create background GOP-8 browser-safe proxy atomically without breaking active streams
         if (asset.kind === "video") {
           void ensureProxyForAsset({
             assetId,
@@ -781,10 +942,15 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
             hwEncoder: hw.bestEncoder,
             isVfr: asset.isVfr,
             sourceHeight: asset.height,
+            sourceCodec: asset.codec,
+            ramProfile: activeRamProfile,
           }).then((out) => {
             if (out.proxyPath) {
               const entry = assetFileMap.get(assetId);
-              if (entry) entry.proxyPath = out.proxyPath;
+              if (entry) {
+                entry.proxyPath = out.proxyPath;
+                entry.proxyRev = out.proxyRev;
+              }
             }
           });
         }
@@ -793,15 +959,105 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         return;
       }
 
+      if (method === "GET" && url.pathname.startsWith("/api/media/beats/")) {
+        const assetId = url.pathname.replace("/api/media/beats/", "");
+        if (beatCache.has(assetId)) {
+          sendJson(res, 200, beatCache.get(assetId));
+          return;
+        }
+        const entry = assetFileMap.get(assetId);
+        if (!entry) {
+          sendJson(res, 404, { error: "Asset audio tidak ditemukan." });
+          return;
+        }
+        const result = await detectAudioBeats(entry.originalPath);
+        beatCache.set(assetId, result);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/motion-broll/bake") {
+        const rawTitle = decodeURIComponent(
+          String(req.headers["x-title"] ?? `Motion B-Roll ${Date.now()}`)
+        ).trim();
+        const safeTitle = rawTitle.slice(0, 80) || "Motion B-Roll";
+        const fpsRaw = Number(req.headers["x-fps"] ?? 30);
+        const fps = fpsRaw === 24 || fpsRaw === 60 ? fpsRaw : 30;
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        const maxBakeBytes = 64 * 1024 * 1024;
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > maxBakeBytes) {
+            sendJson(res, 413, { error: "Ukuran frame B-Roll melebihi batas 64 MB." });
+            return;
+          }
+          chunks.push(buf);
+        }
+        const mjpegBuffer = Buffer.concat(chunks);
+        if (mjpegBuffer.byteLength < 1024) {
+          sendJson(res, 400, { error: "Data frame motion B-Roll kosong." });
+          return;
+        }
+
+        const assetId = makeUniqueId("broll");
+        const destPath = path.join(MEDIA_DIR, `${assetId}.mp4`);
+        await bakeMjpegBufferToMp4({
+          mjpegBuffer,
+          outputPath: destPath,
+          fps,
+          encoder: hw.bestEncoder,
+        });
+
+        const asset = await probeMediaFile(destPath, assetId, safeTitle);
+        asset.fingerprint = await computeFileFingerprint(destPath);
+        assetFileMap.set(assetId, { originalPath: destPath });
+
+        // Pre-bake GOP-8 proxy in background if needed
+        void ensureProxyForAsset({
+          assetId,
+          sourcePath: destPath,
+          proxyDir: PROXY_DIR,
+          hwEncoder: hw.bestEncoder,
+          isVfr: false,
+          sourceHeight: asset.height,
+          sourceCodec: asset.codec,
+          ramProfile: activeRamProfile,
+        }).then((out) => {
+          if (out.proxyPath) {
+            const entry = assetFileMap.get(assetId);
+            if (entry) {
+              entry.proxyPath = out.proxyPath;
+              entry.proxyRev = out.proxyRev;
+            }
+          }
+        });
+
+        sendJson(res, 200, { asset, peaks: [] });
+        return;
+      }
+
       if (method === "GET" && url.pathname.startsWith("/api/media/stream/")) {
         const assetId = url.pathname.replace("/api/media/stream/", "");
-        const useOriginal = url.searchParams.get("orig") === "1";
+        const variant = url.searchParams.get("v");
+        const useOriginal = url.searchParams.get("orig") === "1" || variant === "orig";
         const entry = assetFileMap.get(assetId);
         if (!entry) {
           sendJson(res, 404, { error: "Asset media tidak ditemukan." });
           return;
         }
-        const target = !useOriginal && entry.proxyPath ? entry.proxyPath : entry.originalPath;
+        if (variant === "proxy") {
+          if (!entry.proxyPath) {
+            sendJson(res, 404, { error: "Proxy preview belum siap." });
+            return;
+          }
+          await streamFileWithRange(req, res, entry.proxyPath);
+          return;
+        }
+        // Unversioned URL serves original when requested or stable fallback to proxy if already ready at open
+        const target = useOriginal ? entry.originalPath : entry.proxyPath ?? entry.originalPath;
         await streamFileWithRange(req, res, target);
         return;
       }

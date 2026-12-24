@@ -12,14 +12,18 @@ import type {
   LocalAiDownloadState,
   LocalAiStatus,
   MediaAsset,
+  SfxCatalogEntry,
   WhisperModelId,
 } from "@editah/core";
+
+export type RamPerformanceProfile = "saver" | "balanced" | "max";
 
 export interface HealthResponse {
   ok: boolean;
   hardware: HardwareProbeResult;
   disk: DiskStatus;
   cacheRoot: string;
+  ramProfile?: RamPerformanceProfile;
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
@@ -144,8 +148,99 @@ export async function fetchExportQueue(): Promise<{
   return (await res.json()) as { activeJobId: string | null; jobs: ExportProgress[] };
 }
 
-export function getMediaStreamUrl(assetId: string, original = false): string {
-  return `/api/media/stream/${encodeURIComponent(assetId)}${original ? "?orig=1" : ""}`;
+export function getMediaStreamUrl(
+  assetId: string,
+  original = false,
+  proxyRev?: number
+): string {
+  const base = `/api/media/stream/${encodeURIComponent(assetId)}`;
+  if (original) return `${base}?v=orig`;
+  if (proxyRev && proxyRev > 0) return `${base}?v=proxy&rev=${proxyRev}`;
+  return `${base}?v=orig`;
+}
+
+export async function fetchProxyStatuses(): Promise<
+  Record<string, { proxyReady: boolean; proxyRev: number }>
+> {
+  const res = await fetch("/api/media/proxy-status");
+  if (!res.ok) return {};
+  const data = (await res.json()) as {
+    statuses: Record<string, { proxyReady: boolean; proxyRev: number }>;
+  };
+  return data.statuses ?? {};
+}
+
+export async function updateServerRamProfile(profile: RamPerformanceProfile): Promise<void> {
+  await fetch("/api/system/ram-profile", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile }),
+  }).catch(() => undefined);
+}
+
+export async function fetchSfxCatalog(): Promise<SfxCatalogEntry[]> {
+  const res = await fetch("/api/sfx/catalog");
+  if (!res.ok) return [];
+  const data = (await res.json()) as { sounds?: SfxCatalogEntry[] };
+  return data.sounds ?? [];
+}
+
+export async function materializeSfxAsset(
+  sfxId: string
+): Promise<{ asset: MediaAsset; peaks: number[]; syncAtSec: number }> {
+  const res = await fetch("/api/sfx/materialize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sfxId }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal menyiapkan SFX lokal.");
+  }
+  return (await res.json()) as { asset: MediaAsset; peaks: number[]; syncAtSec: number };
+}
+
+export async function installGoogleFont(fontId: string): Promise<CustomFontRecord> {
+  const res = await fetch("/api/fonts/install-google", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ fontId }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal mengunduh font Google OFL.");
+  }
+  const data = (await res.json()) as { font: CustomFontRecord };
+  return data.font;
+}
+
+export async function fetchMediaBeats(
+  assetId: string
+): Promise<{ bpm: number | null; beatTicks: number[] }> {
+  const res = await fetch(`/api/media/beats/${encodeURIComponent(assetId)}`);
+  if (!res.ok) return { bpm: null, beatTicks: [] };
+  return (await res.json()) as { bpm: number | null; beatTicks: number[] };
+}
+
+export async function bakeMotionBrollVideo(
+  mjpegBlob: Blob,
+  fps: number,
+  title: string
+): Promise<{ asset: MediaAsset; peaks: number[] }> {
+  const res = await fetch("/api/motion-broll/bake", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-Fps": String(fps),
+      "X-Title": encodeURIComponent(title),
+    },
+    body: mjpegBlob,
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal membuat video Motion B-Roll.");
+  }
+  return (await res.json()) as { asset: MediaAsset; peaks: number[] };
 }
 
 export interface TranscriptionStatus {

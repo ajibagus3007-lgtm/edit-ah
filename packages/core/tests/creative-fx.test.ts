@@ -40,8 +40,8 @@ function makeVideoAsset(): MediaAsset {
 }
 
 describe("@editah/core CapCut Creative Suite (M4)", () => {
-  it("exposes 15 transitions, 10 Video FX, and upgrades M3 projects safely", () => {
-    expect(TRANSITION_CATALOG).toHaveLength(15);
+  it("exposes 58 transitions, 10 Video FX, and upgrades M3 projects safely", () => {
+    expect(TRANSITION_CATALOG).toHaveLength(58);
     expect(VIDEO_FX_CATALOG).toHaveLength(10);
     expect(Object.keys(COLOR_LOOK_PRESETS)).toHaveLength(5);
 

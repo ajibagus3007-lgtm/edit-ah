@@ -12,7 +12,7 @@ import { getMediaStreamUrl } from "../api/engineClient";
 
 interface TrackAudioGraph {
   trackId: string;
-  role: "dialogue" | "music" | "overlay" | "main";
+  role: "dialogue" | "music" | "sfx" | "overlay" | "main";
   audioEl: HTMLAudioElement;
   source: MediaElementAudioSourceNode;
   eqNodes: BiquadFilterNode[];
@@ -24,6 +24,7 @@ interface TrackAudioGraph {
   panner: StereoPannerNode;
   analyser: AnalyserNode;
   currentSrc: string | null;
+  pendingSeekSec: number | null;
 }
 
 export interface AudioTelemetry {
@@ -163,7 +164,19 @@ class EditAhWebAudioEngine {
       panner,
       analyser,
       currentSrc: null,
+      pendingSeekSec: null,
     };
+    audioEl.addEventListener("loadedmetadata", () => {
+      if (graph.pendingSeekSec !== null) {
+        const t = graph.pendingSeekSec;
+        graph.pendingSeekSec = null;
+        try {
+          audioEl.currentTime = t;
+        } catch {
+          // ignore
+        }
+      }
+    });
     this.tracks.set(trackId, graph);
     return graph;
   }
@@ -266,11 +279,13 @@ class EditAhWebAudioEngine {
       }
 
       const targetTime = active.sourceTimeSec;
-      if (Math.abs(graph.audioEl.currentTime - targetTime) > (isPlaying ? 0.22 : 0.05)) {
+      if (graph.audioEl.readyState < 1) {
+        graph.pendingSeekSec = targetTime;
+      } else if (Math.abs(graph.audioEl.currentTime - targetTime) > (isPlaying ? 0.22 : 0.05)) {
         try {
           graph.audioEl.currentTime = targetTime;
         } catch {
-          // ignore before metadata loaded
+          graph.pendingSeekSec = targetTime;
         }
       }
 

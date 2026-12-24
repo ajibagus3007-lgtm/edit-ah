@@ -11,6 +11,7 @@ import {
   AssetTranscript,
   AudioRackConfig,
   AutoDuckingConfig,
+  BUILT_IN_CREATOR_STYLES,
   CaptionConfig,
   ChromaKeyConfig,
   clearClipAudioKeyframes,
@@ -21,6 +22,7 @@ import {
   computeTimelineDurationTicks,
   createDefaultProject,
   createHistory,
+  CreatorStylePreset,
   CustomFontRecord,
   CustomLutRecord,
   deleteClip,
@@ -28,6 +30,7 @@ import {
   EditAhProject,
   editTranscriptWordText,
   EssentialSoundPresetId,
+  getDefaultSfxIdForTransition,
   getDimensionsForAspectRatio,
   GraphicOverlayItem,
   HardwareProbeResult,
@@ -50,12 +53,14 @@ import {
   setClipMotion,
   setClipTransition,
   setClipVideoFx,
+  SfxCatalogEntry,
   splitClipAtTick,
   ticksToSeconds,
   toggleClipLink,
   toggleTranscriptWord,
   Track,
   TransformKeyframe,
+  TransitionType,
   trimClipEdge,
   undoHistory,
   updateAutoDucking,
@@ -72,11 +77,19 @@ import { create } from "zustand";
 import {
   clearProxyCache,
   fetchHealth,
+  fetchMediaBeats,
   fetchProject,
+  fetchProxyStatuses,
+  fetchSfxCatalog,
   fetchTranscriptionStatus,
   fetchWaveform,
+  materializeSfxAsset,
+  RamPerformanceProfile,
   saveProject,
+  updateServerRamProfile,
 } from "../api/engineClient";
+import { ramFrameCache } from "../preview/ramFrameCache";
+import { videoDeckPool } from "../preview/videoDeckPool";
 
 export type ThemeMode = "dark" | "light";
 export type WorkspaceMode = "express" | "pro";
@@ -104,6 +117,43 @@ function loadInitialWorkspace(): WorkspaceMode {
   return "express";
 }
 
+function loadInitialRamProfile(): RamPerformanceProfile {
+  try {
+    const saved = localStorage.getItem("editah-ram-profile");
+    if (saved === "saver" || saved === "balanced" || saved === "max") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return "balanced";
+}
+
+const MY_STYLES_KEY = "editah-my-styles-v1";
+
+function loadInitialMyStyles(): CreatorStylePreset[] {
+  try {
+    const raw = localStorage.getItem(MY_STYLES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as CreatorStylePreset[];
+      if (Array.isArray(parsed)) {
+        const customOnly = parsed.filter((p) => p && !p.builtIn && p.id && p.name);
+        return [...BUILT_IN_CREATOR_STYLES, ...customOnly];
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [...BUILT_IN_CREATOR_STYLES];
+}
+
+function persistMyStyles(list: CreatorStylePreset[]): void {
+  try {
+    const customOnly = list.filter((p) => !p.builtIn);
+    localStorage.setItem(MY_STYLES_KEY, JSON.stringify(customOnly));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleAutoSave(project: EditAhProject, setSaving: (msg: string) => void): void {
@@ -123,6 +173,8 @@ interface EditorState {
 
   theme: ThemeMode;
   workspaceMode: WorkspaceMode;
+  ramProfile: RamPerformanceProfile;
+  proxyRevs: Record<string, number>;
   leftTab: LeftTab;
   rightPanelTab: RightPanelTab;
   audioRackOpen: boolean;
@@ -136,6 +188,10 @@ interface EditorState {
   disk: DiskStatus | null;
   systemFonts: string[];
   whisperLocalAvailable: boolean;
+  sfxCatalog: SfxCatalogEntry[];
+  musicBeatTicks: number[];
+  musicBpm: number | null;
+  myStyles: CreatorStylePreset[];
 
   history: ProjectHistoryState;
   waveforms: Record<string, number[]>;
@@ -152,6 +208,8 @@ interface EditorState {
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   setWorkspaceMode: (mode: WorkspaceMode) => void;
+  setRamProfile: (profile: RamPerformanceProfile) => void;
+  refreshProxyStatuses: () => Promise<void>;
   setLeftTab: (tab: LeftTab) => void;
   setRightPanelTab: (tab: RightPanelTab) => void;
   openAudioRackForTrack: (trackId?: string) => void;
@@ -228,8 +286,21 @@ interface EditorState {
   applyRoughCut: (assetId: string) => void;
   updateCaptions: (patch: Partial<CaptionConfig>) => void;
   addCustomFont: (font: CustomFontRecord) => void;
-  applyClipTransition: (clipId: string, transition: ClipTransition) => void;
-  applyAllTransitions: (transition: ClipTransition) => void;
+  applyClipTransition: (
+    clipId: string,
+    transition: ClipTransition,
+    options?: { autoSfx?: boolean; sfxIdOverride?: string }
+  ) => void;
+  applyAllTransitions: (
+    transition: ClipTransition,
+    options?: { autoSfx?: boolean; sfxIdOverride?: string }
+  ) => void;
+  clearTransitionSfx: () => void;
+  detectMusicBeats: () => Promise<void>;
+  clearMusicBeats: () => void;
+  saveCurrentAsMyStyle: (name: string) => void;
+  deleteMyStyle: (id: string) => void;
+  applyMyStyle: (styleId: string) => void;
   applyClipVideoFx: (clipId: string, patch: Partial<ClipVideoFx>) => void;
   applyClipColor: (clipId: string, patch: Partial<ColorGradeConfig>) => void;
   applyClipMotion: (clipId: string, patch: Partial<ClipMotionConfig>) => void;
@@ -242,6 +313,11 @@ interface EditorState {
 
 const initialTheme = typeof window !== "undefined" ? loadInitialTheme() : "dark";
 const initialWorkspace = typeof window !== "undefined" ? loadInitialWorkspace() : "express";
+const initialRamProfile = typeof window !== "undefined" ? loadInitialRamProfile() : "balanced";
+const initialMyStyles = typeof window !== "undefined" ? loadInitialMyStyles() : [...BUILT_IN_CREATOR_STYLES];
+if (typeof window !== "undefined") {
+  ramFrameCache.setProfile(initialRamProfile);
+}
 
 export const useEditorStore = create<EditorState>((set, get) => {
   const commitProject = (next: EditAhProject) => {
@@ -258,6 +334,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     theme: initialTheme,
     workspaceMode: initialWorkspace,
+    ramProfile: initialRamProfile,
+    proxyRevs: {},
     leftTab: "media",
     rightPanelTab: "clip",
     audioRackOpen: false,
@@ -271,6 +349,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
     disk: null,
     systemFonts: ["Arial", "Segoe UI", "Impact", "Verdana"],
     whisperLocalAvailable: false,
+    sfxCatalog: [],
+    musicBeatTicks: [],
+    musicBpm: null,
+    myStyles: initialMyStyles,
 
     history: createHistory(createDefaultProject("Edit Ah! Proyek Pertamaku")),
     waveforms: {},
@@ -287,16 +369,25 @@ export const useEditorStore = create<EditorState>((set, get) => {
       document.documentElement.setAttribute("data-theme", get().theme);
       set({ bootState: "loading", bootError: null });
       try {
-        const [health, project, trStatus] = await Promise.all([
+        void updateServerRamProfile(get().ramProfile);
+        const [health, project, trStatus, proxyMap, sfxCatalog] = await Promise.all([
           fetchHealth(),
           fetchProject(),
           fetchTranscriptionStatus().catch(() => null),
+          fetchProxyStatuses().catch(() => ({} as Record<string, { proxyReady: boolean; proxyRev: number }>)),
+          fetchSfxCatalog().catch(() => [] as SfxCatalogEntry[]),
         ]);
+        const proxyRevs: Record<string, number> = {};
+        for (const [id, st] of Object.entries(proxyMap)) {
+          if (st.proxyReady && st.proxyRev > 0) proxyRevs[id] = st.proxyRev;
+        }
         set({
           bootState: "ready",
           hardware: health.hardware,
           disk: health.disk,
           history: createHistory(project),
+          proxyRevs,
+          sfxCatalog,
           saveLabel: "Tersimpan",
           ...(trStatus
             ? {
@@ -348,6 +439,35 @@ export const useEditorStore = create<EditorState>((set, get) => {
         // ignore
       }
       set({ workspaceMode });
+    },
+
+    setRamProfile: (ramProfile) => {
+      ramFrameCache.setProfile(ramProfile);
+      try {
+        localStorage.setItem("editah-ram-profile", ramProfile);
+      } catch {
+        // ignore
+      }
+      void updateServerRamProfile(ramProfile);
+      set({ ramProfile });
+    },
+
+    refreshProxyStatuses: async () => {
+      try {
+        const map = await fetchProxyStatuses();
+        const prev = get().proxyRevs;
+        let changed = false;
+        const next: Record<string, number> = { ...prev };
+        for (const [id, st] of Object.entries(map)) {
+          if (st.proxyReady && st.proxyRev > 0 && next[id] !== st.proxyRev) {
+            next[id] = st.proxyRev;
+            changed = true;
+          }
+        }
+        if (changed) set({ proxyRevs: next });
+      } catch {
+        // ignore transient poll errors
+      }
     },
 
     setLeftTab: (leftTab) => set({ leftTab }),
@@ -725,13 +845,83 @@ export const useEditorStore = create<EditorState>((set, get) => {
       commitProject(next);
     },
 
-    applyClipTransition: (clipId, transition) => {
-      commitProject(setClipTransition(get().history.present, clipId, transition));
+    applyClipTransition: (clipId, transition, options) => {
+      const current = get().history.present;
+      const next = setClipTransition(current, clipId, transition);
+      commitProject(next);
+
+      if (options?.autoSfx && transition.type !== "none") {
+        const clip = next.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+        if (clip) {
+          const sfxId = options.sfxIdOverride || getDefaultSfxIdForTransition(transition.type);
+          void materializeSfxAsset(sfxId)
+            .then(({ asset, peaks, syncAtSec }) => {
+              const latest = get().history.present;
+              const sfxTrack = latest.tracks.find((t) => t.role === "sfx");
+              if (!sfxTrack) return;
+              const boundary = clip.timelineStartTicks;
+              const syncTicks = secondsToTicks(syncAtSec);
+              const rawStart = boundary - syncTicks;
+              const trimIn = rawStart < 0 ? -rawStart : 0;
+              const dur = Math.max(24000, asset.durationTicks - trimIn);
+              if (dur <= 24000) return;
+
+              const updatedTracks = latest.tracks.map((t) => {
+                if (t.id !== sfxTrack.id) return t;
+                const filtered = t.clips.filter(
+                  (c) =>
+                    !(
+                      c.label.startsWith("SFX:") &&
+                      Math.abs(c.timelineStartTicks + secondsToTicks(syncAtSec) - boundary) <
+                        secondsToTicks(0.5)
+                    )
+                );
+                return {
+                  ...t,
+                  clips: [
+                    ...filtered,
+                    {
+                      id: `sfx-clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                      assetId: asset.id,
+                      label: asset.name,
+                      kind: "audio" as const,
+                      timelineStartTicks: Math.max(0, rawStart),
+                      durationTicks: dur,
+                      sourceInTicks: trimIn,
+                      sourceOutTicks: asset.durationTicks,
+                      speed: 1,
+                      preservePitch: true,
+                      transform: { scale: 1, x: 0, y: 0, rotation: 0, opacity: 1 },
+                      audio: {
+                        gainDb: -4,
+                        fadeInMs: 10,
+                        fadeOutMs: 40,
+                        channelMode: "stereo" as const,
+                        muted: false,
+                        autoDeClickMs: 8,
+                        keyframes: [],
+                      },
+                    },
+                  ].sort((a, b) => a.timelineStartTicks - b.timelineStartTicks),
+                };
+              });
+
+              commitProject({
+                ...latest,
+                updatedAt: new Date().toISOString(),
+                assets: { ...latest.assets, [asset.id]: asset },
+                tracks: updatedTracks,
+              });
+              set((s) => ({ waveforms: { ...s.waveforms, [asset.id]: peaks } }));
+            })
+            .catch(() => undefined);
+        }
+      }
     },
 
-    applyAllTransitions: (transition) => {
+    applyAllTransitions: (transition, options) => {
       const res = applyTransitionToAllScenes(get().history.present, transition);
-      if (res.appliedCount === 0) {
+      if (res.appliedCount === 0 && transition.type !== "none") {
         set({
           toast: {
             kind: "info",
@@ -740,12 +930,226 @@ export const useEditorStore = create<EditorState>((set, get) => {
         });
         return;
       }
+
+      if (transition.type === "none") {
+        // Also remove auto-placed transition SFX clips from A3 SFX
+        const cleanedTracks = res.project.tracks.map((t) =>
+          t.role === "sfx"
+            ? { ...t, clips: t.clips.filter((c) => !c.label.startsWith("SFX:")) }
+            : t
+        );
+        commitProject({ ...res.project, tracks: cleanedTracks });
+        set({ toast: { kind: "info", text: "Semua transisi & SFX otomatis dihapus." } });
+        return;
+      }
+
       commitProject(res.project);
+
+      if (options?.autoSfx) {
+        const sfxId = options.sfxIdOverride || getDefaultSfxIdForTransition(transition.type);
+        const mainClips = [...(res.project.tracks.find((t) => t.role === "main")?.clips ?? [])].sort(
+          (a, b) => a.timelineStartTicks - b.timelineStartTicks
+        );
+        const boundaries = mainClips.slice(1).map((c) => c.timelineStartTicks);
+        void materializeSfxAsset(sfxId)
+          .then(({ asset, peaks, syncAtSec }) => {
+            const latest = get().history.present;
+            const sfxTrack = latest.tracks.find((t) => t.role === "sfx");
+            if (!sfxTrack) return;
+            const syncTicks = secondsToTicks(syncAtSec);
+
+            const newSfxClips = boundaries
+              .map((boundary, idx) => {
+                const rawStart = boundary - syncTicks;
+                const trimIn = rawStart < 0 ? -rawStart : 0;
+                const dur = Math.max(24000, asset.durationTicks - trimIn);
+                return {
+                  id: `sfx-auto-${idx}-${Date.now().toString(36)}`,
+                  assetId: asset.id,
+                  label: asset.name,
+                  kind: "audio" as const,
+                  timelineStartTicks: Math.max(0, rawStart),
+                  durationTicks: dur,
+                  sourceInTicks: trimIn,
+                  sourceOutTicks: asset.durationTicks,
+                  speed: 1,
+                  preservePitch: true,
+                  transform: { scale: 1, x: 0, y: 0, rotation: 0, opacity: 1 },
+                  audio: {
+                    gainDb: -4,
+                    fadeInMs: 10,
+                    fadeOutMs: 40,
+                    channelMode: "stereo" as const,
+                    muted: false,
+                    autoDeClickMs: 8,
+                    keyframes: [],
+                  },
+                };
+              })
+              .filter((c) => c.durationTicks > 24000);
+
+            const updatedTracks = latest.tracks.map((t) => {
+              if (t.id !== sfxTrack.id) return t;
+              const manualOnly = t.clips.filter((c) => !c.label.startsWith("SFX:"));
+              return {
+                ...t,
+                clips: [...manualOnly, ...newSfxClips].sort(
+                  (a, b) => a.timelineStartTicks - b.timelineStartTicks
+                ),
+              };
+            });
+
+            commitProject({
+              ...latest,
+              updatedAt: new Date().toISOString(),
+              assets: { ...latest.assets, [asset.id]: asset },
+              tracks: updatedTracks,
+            });
+            set((s) => ({ waveforms: { ...s.waveforms, [asset.id]: peaks } }));
+            set({
+              toast: {
+                kind: "success",
+                text: `Transisi + SFX CC0 otomatis dipasang di ${res.appliedCount} scene.`,
+              },
+            });
+          })
+          .catch(() => {
+            set({
+              toast: {
+                kind: "success",
+                text: `Transisi diterapkan ke ${res.appliedCount} scene.`,
+              },
+            });
+          });
+      } else {
+        set({
+          toast: {
+            kind: "success",
+            text: `Transisi diterapkan ke ${res.appliedCount} pergantian scene.`,
+          },
+        });
+      }
+    },
+
+    clearTransitionSfx: () => {
+      const latest = get().history.present;
+      const updatedTracks = latest.tracks.map((t) =>
+        t.role === "sfx"
+          ? { ...t, clips: t.clips.filter((c) => !c.label.startsWith("SFX:")) }
+          : t
+      );
+      commitProject({ ...latest, tracks: updatedTracks });
+      set({ toast: { kind: "info", text: "SFX transisi di track A3 SFX dihapus." } });
+    },
+
+    detectMusicBeats: async () => {
+      const proj = get().history.present;
+      const musicTrack = proj.tracks.find((t) => t.role === "music" && t.clips.length > 0);
+      const targetClip = musicTrack?.clips[0] ?? proj.tracks.find((t) => t.role === "dialogue")?.clips[0];
+      if (!targetClip) {
+        set({
+          toast: {
+            kind: "info",
+            text: "Tambahkan musik di track A2 Musik terlebih dahulu untuk deteksi beat.",
+          },
+        });
+        return;
+      }
+      try {
+        const res = await fetchMediaBeats(targetClip.assetId);
+        // Shift detected source beats to clip's timeline position
+        const offsetTicks = targetClip.timelineStartTicks - targetClip.sourceInTicks;
+        const shifted = res.beatTicks
+          .map((t) => Math.round(t / targetClip.speed + offsetTicks))
+          .filter((t) => t >= targetClip.timelineStartTicks && t <= targetClip.timelineStartTicks + targetClip.durationTicks);
+        set({ musicBeatTicks: shifted, musicBpm: res.bpm });
+        set({
+          toast: {
+            kind: shifted.length > 0 ? "success" : "info",
+            text:
+              shifted.length > 0
+                ? `${shifted.length} marker beat terdeteksi${res.bpm ? ` (~${res.bpm} BPM)` : ""} di ruler timeline.`
+                : "Belum ada puncak beat tegas yang terdeteksi di audio ini.",
+          },
+        });
+      } catch {
+        set({ toast: { kind: "error", text: "Gagal menganalisis beat musik." } });
+      }
+    },
+
+    clearMusicBeats: () => {
+      set({ musicBeatTicks: [], musicBpm: null });
+      set({ toast: { kind: "info", text: "Marker beat musik dibersihkan." } });
+    },
+
+    saveCurrentAsMyStyle: (rawName) => {
+      const name = rawName.trim().slice(0, 40);
+      if (!name) return;
+      const proj = get().history.present;
+      const mainClips = proj.tracks.find((t) => t.role === "main")?.clips ?? [];
+      const sampleTr = mainClips.find((c) => c.transitionIn && c.transitionIn.type !== "none")?.transitionIn;
+      const sampleClip = mainClips[0];
+      const colorLookId =
+        sampleClip?.colorGrade?.lookId && sampleClip.colorGrade.lookId !== "custom"
+          ? sampleClip.colorGrade.lookId
+          : "natural";
+
+      const preset: CreatorStylePreset = {
+        id: `custom-${Date.now().toString(36)}`,
+        name,
+        builtIn: false,
+        captionStyleId: proj.captions.styleId,
+        captionFontFamily: proj.captions.fontFamily,
+        captionPosition: proj.captions.position,
+        transitionType: (sampleTr?.type && sampleTr.type !== "none" ? sampleTr.type : "smoothleft") as Exclude<TransitionType, "none">,
+        transitionDurationSec: sampleTr?.durationSec ?? 0.35,
+        autoSfx: true,
+        colorLookId,
+        videoFxId: sampleClip?.videoFx?.presetId ?? "none",
+        preferredBrollCategory: "kinetic-quote",
+      };
+      const next = [...get().myStyles, preset];
+      persistMyStyles(next);
       set({
-        toast: {
-          kind: "success",
-          text: `Transisi diterapkan ke ${res.appliedCount} pergantian scene.`,
-        },
+        myStyles: next,
+        toast: { kind: "success", text: `Preset "${name}" disimpan ke Gaya Saya.` },
+      });
+    },
+
+    deleteMyStyle: (id) => {
+      const next = get().myStyles.filter((s) => s.builtIn || s.id !== id);
+      persistMyStyles(next);
+      set({ myStyles: next });
+    },
+
+    applyMyStyle: (styleId) => {
+      const preset = get().myStyles.find((s) => s.id === styleId);
+      if (!preset) return;
+      let next = updateCaptionConfig(get().history.present, {
+        enabled: true,
+        styleId: preset.captionStyleId,
+        fontFamily: preset.captionFontFamily,
+        position: preset.captionPosition,
+      });
+
+      const mainClips = next.tracks.find((t) => t.role === "main")?.clips ?? [];
+      for (const c of mainClips) {
+        next = setClipColorGrade(next, c.id, { lookId: preset.colorLookId });
+        next = setClipVideoFx(next, c.id, {
+          presetId: preset.videoFxId,
+          intensity: preset.videoFxId === "none" ? 0 : 0.55,
+        });
+      }
+
+      commitProject(next);
+      if (mainClips.length >= 2) {
+        get().applyAllTransitions(
+          { type: preset.transitionType, durationSec: preset.transitionDurationSec },
+          { autoSfx: preset.autoSfx }
+        );
+      }
+      set({
+        toast: { kind: "success", text: `Gaya "${preset.name}" diterapkan ke proyek.` },
       });
     },
 
@@ -794,9 +1198,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
     clearCache: async () => {
       try {
         const disk = await clearProxyCache();
+        ramFrameCache.clearAll();
+        videoDeckPool.disposeAll();
         set({
           disk,
-          toast: { kind: "success", text: "Cache proxy dibersihkan." },
+          proxyRevs: {},
+          toast: { kind: "success", text: "Cache proxy & frame RAM dibersihkan." },
         });
       } catch (err) {
         set({

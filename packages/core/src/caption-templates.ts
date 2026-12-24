@@ -1,0 +1,666 @@
+export type CaptionCategory = "viral" | "box" | "minimal" | "neon" | "retro" | "karaoke";
+export type CaptionAnimationMode = "pop" | "slam" | "bounce" | "fade" | "sweep" | "none";
+
+export type CaptionStyleId =
+  // Original 5 (preserved for backward compatibility)
+  | "capcut-pop"
+  | "karaoke-box"
+  | "clean-minimal"
+  | "bounce-bold"
+  | "glow-creator"
+  // Viral Creator (4)
+  | "hormozi-yellow"
+  | "hormozi-green"
+  | "mrbeast-impact"
+  | "one-word-slam"
+  // Box & Pill (4)
+  | "pill-orange"
+  | "ali-soft-card"
+  | "news-breaking"
+  | "cyber-badge"
+  // Minimal & Edu (4)
+  | "iman-calm"
+  | "podcast-warm"
+  | "documentary-thin"
+  | "sub-classic"
+  // Neon & Glow (4)
+  | "neon-cyan"
+  | "neon-magenta"
+  | "toxic-lime"
+  | "electric-violet"
+  // Bold & Retro (5)
+  | "retro-amber"
+  | "comic-bang"
+  | "sunset-coral"
+  | "mint-fresh"
+  | "coffee-cream"
+  // Karaoke & Story (4)
+  | "karaoke-sweep"
+  | "keyword-gold"
+  | "dual-contrast"
+  | "whisper-fade";
+
+export interface CaptionStylePreset {
+  id: CaptionStyleId;
+  name: string;
+  description: string;
+  category: CaptionCategory;
+  animation: CaptionAnimationMode;
+  wordsPerBeat: number;
+  fontSizePx: number;
+  primaryColor: string;
+  activeColor: string;
+  outlineColor: string;
+  bgColor: string;
+  uppercase: boolean;
+  boxMode?: "none" | "box";
+  outlinePx?: number;
+  shadowPx?: number;
+  italic?: boolean;
+  letterSpacing?: number;
+  recommendedFont?: string;
+}
+
+/**
+ * 30 curated viral caption templates inspired by CapCut, Hormozi, MrBeast,
+ * Ali Abdaal, documentary, karaoke, and neon Reels/TikTok/Shorts styles.
+ */
+export const CAPTION_STYLE_PRESETS: Record<CaptionStyleId, CaptionStylePreset> = {
+  // --- VIRAL CREATOR (6) ---
+  "capcut-pop": {
+    id: "capcut-pop",
+    name: "CapCut Pop",
+    description: "Kata aktif menyala kuning-oranye dengan outline tegas.",
+    category: "viral",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 48,
+    primaryColor: "#FFFFFF",
+    activeColor: "#FFB703",
+    outlineColor: "#0B0E11",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 4,
+    shadowPx: 2,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "hormozi-yellow": {
+    id: "hormozi-yellow",
+    name: "Hormozi Kuning",
+    description: "Punchy kuning terang ala edukasi bisnis viral.",
+    category: "viral",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 54,
+    primaryColor: "#FFFFFF",
+    activeColor: "#FACC15",
+    outlineColor: "#000000",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 5,
+    shadowPx: 3,
+    recommendedFont: "Anton",
+  },
+  "hormozi-green": {
+    id: "hormozi-green",
+    name: "Hormozi Hijau",
+    description: "Sorot hijau neon kontras tinggi untuk retention hook.",
+    category: "viral",
+    animation: "bounce",
+    wordsPerBeat: 2,
+    fontSizePx: 54,
+    primaryColor: "#FFFFFF",
+    activeColor: "#22C55E",
+    outlineColor: "#000000",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 5,
+    shadowPx: 3,
+    recommendedFont: "Anton",
+  },
+  "mrbeast-impact": {
+    id: "mrbeast-impact",
+    name: "Beast Impact",
+    description: "Huruf besar padat dengan hentakan skala cepat.",
+    category: "viral",
+    animation: "slam",
+    wordsPerBeat: 2,
+    fontSizePx: 58,
+    primaryColor: "#FFFFFF",
+    activeColor: "#38BDF8",
+    outlineColor: "#09090B",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 6,
+    shadowPx: 3,
+    recommendedFont: "Archivo Black",
+  },
+  "one-word-slam": {
+    id: "one-word-slam",
+    name: "1-Word Slam",
+    description: "Satu kata per beat penuh energi untuk 3 detik pertama.",
+    category: "viral",
+    animation: "slam",
+    wordsPerBeat: 1,
+    fontSizePx: 64,
+    primaryColor: "#FFFFFF",
+    activeColor: "#FF6B1A",
+    outlineColor: "#000000",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 6,
+    shadowPx: 3,
+    recommendedFont: "Anton",
+  },
+  "bounce-bold": {
+    id: "bounce-bold",
+    name: "Bounce Bold",
+    description: "Ritme cepat 2 kata dengan efek membal ceria.",
+    category: "viral",
+    animation: "bounce",
+    wordsPerBeat: 2,
+    fontSizePx: 54,
+    primaryColor: "#FFFFFF",
+    activeColor: "#22C55E",
+    outlineColor: "#09090B",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 5,
+    shadowPx: 2,
+    recommendedFont: "Poppins Black",
+  },
+
+  // --- BOX & PILL (5) ---
+  "karaoke-box": {
+    id: "karaoke-box",
+    name: "Karaoke Box",
+    description: "Kotak gelap semi-transparan dengan sorot kata kontras.",
+    category: "box",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 44,
+    primaryColor: "#F4F4F5",
+    activeColor: "#FF7A18",
+    outlineColor: "#000000",
+    bgColor: "rgba(11,14,17,0.82)",
+    uppercase: false,
+    boxMode: "box",
+    outlinePx: 8,
+    shadowPx: 0,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "pill-orange": {
+    id: "pill-orange",
+    name: "Tangerine Card",
+    description: "Kartu obsidian khas EditAh! dengan sorot Tangerine.",
+    category: "box",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 44,
+    primaryColor: "#FFFDF9",
+    activeColor: "#FF6B1A",
+    outlineColor: "#111318",
+    bgColor: "rgba(17,19,24,0.88)",
+    uppercase: true,
+    boxMode: "box",
+    outlinePx: 10,
+    shadowPx: 0,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "ali-soft-card": {
+    id: "ali-soft-card",
+    name: "Soft Cream Card",
+    description: "Latar krem lembut bersih ala edukasi produktivitas.",
+    category: "box",
+    animation: "fade",
+    wordsPerBeat: 4,
+    fontSizePx: 40,
+    primaryColor: "#111318",
+    activeColor: "#C2410C",
+    outlineColor: "#FFFDF9",
+    bgColor: "rgba(255,253,249,0.92)",
+    uppercase: false,
+    boxMode: "box",
+    outlinePx: 10,
+    shadowPx: 0,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "news-breaking": {
+    id: "news-breaking",
+    name: "Breaking Bar",
+    description: "Pita merah tegas ala berita & hot topic.",
+    category: "box",
+    animation: "none",
+    wordsPerBeat: 4,
+    fontSizePx: 40,
+    primaryColor: "#FFFFFF",
+    activeColor: "#FDE047",
+    outlineColor: "#B91C1C",
+    bgColor: "rgba(185,28,28,0.92)",
+    uppercase: true,
+    boxMode: "box",
+    outlinePx: 8,
+    shadowPx: 0,
+    recommendedFont: "Archivo Black",
+  },
+  "cyber-badge": {
+    id: "cyber-badge",
+    name: "Cyber Badge",
+    description: "Kotak biru malam dengan highlight cyan tajam.",
+    category: "box",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 44,
+    primaryColor: "#E0F2FE",
+    activeColor: "#22D3EE",
+    outlineColor: "#0F172A",
+    bgColor: "rgba(15,23,42,0.88)",
+    uppercase: true,
+    boxMode: "box",
+    outlinePx: 9,
+    shadowPx: 0,
+    recommendedFont: "Poppins ExtraBold",
+  },
+
+  // --- MINIMAL & EDU (5) ---
+  "clean-minimal": {
+    id: "clean-minimal",
+    name: "Clean Minimal",
+    description: "Bersih ala edukasi modern, nyaman dibaca panjang.",
+    category: "minimal",
+    animation: "fade",
+    wordsPerBeat: 4,
+    fontSizePx: 38,
+    primaryColor: "#FFFFFF",
+    activeColor: "#38BDF8",
+    outlineColor: "#111827",
+    bgColor: "transparent",
+    uppercase: false,
+    outlinePx: 3,
+    shadowPx: 2,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "iman-calm": {
+    id: "iman-calm",
+    name: "Calm Luxury",
+    description: "Huruf kecil elegan dengan aksen emas lembut.",
+    category: "minimal",
+    animation: "fade",
+    wordsPerBeat: 4,
+    fontSizePx: 38,
+    primaryColor: "#F8FAFC",
+    activeColor: "#F5C563",
+    outlineColor: "#09090B",
+    bgColor: "transparent",
+    uppercase: false,
+    italic: true,
+    outlinePx: 2,
+    shadowPx: 3,
+    recommendedFont: "Georgia",
+  },
+  "podcast-warm": {
+    id: "podcast-warm",
+    name: "Podcast Warm",
+    description: "Nyaman untuk klip podcast & obrolan santai.",
+    category: "minimal",
+    animation: "pop",
+    wordsPerBeat: 4,
+    fontSizePx: 40,
+    primaryColor: "#FFFDF9",
+    activeColor: "#FBBF24",
+    outlineColor: "#1C1917",
+    bgColor: "transparent",
+    uppercase: false,
+    outlinePx: 3,
+    shadowPx: 2,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "documentary-thin": {
+    id: "documentary-thin",
+    name: "Dokumenter Rapi",
+    description: "Tinggi & rapi ala video esai dan storytelling.",
+    category: "minimal",
+    animation: "fade",
+    wordsPerBeat: 4,
+    fontSizePx: 46,
+    primaryColor: "#FFFFFF",
+    activeColor: "#E2E8F0",
+    outlineColor: "#000000",
+    bgColor: "transparent",
+    uppercase: true,
+    letterSpacing: 2,
+    outlinePx: 3,
+    shadowPx: 3,
+    recommendedFont: "Bebas Neue",
+  },
+  "sub-classic": {
+    id: "sub-classic",
+    name: "Subtitle Bioskop",
+    description: "Kuning film klasik dengan bayangan halus terbaca jelas.",
+    category: "minimal",
+    animation: "none",
+    wordsPerBeat: 4,
+    fontSizePx: 40,
+    primaryColor: "#FEF08A",
+    activeColor: "#FFFFFF",
+    outlineColor: "#000000",
+    bgColor: "transparent",
+    uppercase: false,
+    outlinePx: 3,
+    shadowPx: 2,
+    recommendedFont: "Arial",
+  },
+
+  // --- NEON & GLOW (5) ---
+  "glow-creator": {
+    id: "glow-creator",
+    name: "Glow Creator",
+    description: "Gaya dinamis kontras tinggi untuk Reels dan Shorts.",
+    category: "neon",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 46,
+    primaryColor: "#F8FAFC",
+    activeColor: "#F43F5E",
+    outlineColor: "#0B0E11",
+    bgColor: "rgba(0,0,0,0.48)",
+    uppercase: true,
+    boxMode: "box",
+    outlinePx: 7,
+    shadowPx: 2,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "neon-cyan": {
+    id: "neon-cyan",
+    name: "Neon Cyan",
+    description: "Aksen cyan listrik pas untuk konten tech & coding.",
+    category: "neon",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 48,
+    primaryColor: "#F8FAFC",
+    activeColor: "#22D3EE",
+    outlineColor: "#082F49",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 5,
+    shadowPx: 3,
+    recommendedFont: "Archivo Black",
+  },
+  "neon-magenta": {
+    id: "neon-magenta",
+    name: "Neon Magenta",
+    description: "Merah muda neon menyala untuk hiburan & fashion.",
+    category: "neon",
+    animation: "bounce",
+    wordsPerBeat: 3,
+    fontSizePx: 48,
+    primaryColor: "#FFFFFF",
+    activeColor: "#F472B6",
+    outlineColor: "#3B0764",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 5,
+    shadowPx: 3,
+    recommendedFont: "Poppins Black",
+  },
+  "toxic-lime": {
+    id: "toxic-lime",
+    name: "Toxic Lime",
+    description: "Hijau asam terang untuk gaming & highlight cepat.",
+    category: "neon",
+    animation: "slam",
+    wordsPerBeat: 2,
+    fontSizePx: 52,
+    primaryColor: "#FFFFFF",
+    activeColor: "#A3E635",
+    outlineColor: "#09090B",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 5,
+    shadowPx: 3,
+    recommendedFont: "Anton",
+  },
+  "electric-violet": {
+    id: "electric-violet",
+    name: "Story Violet",
+    description: "Ungu terang sejalan palet sekunder EditAh!.",
+    category: "neon",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 48,
+    primaryColor: "#FFFFFF",
+    activeColor: "#C4B5FD",
+    outlineColor: "#2E1065",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 5,
+    shadowPx: 3,
+    recommendedFont: "Poppins ExtraBold",
+  },
+
+  // --- BOLD & RETRO (5) ---
+  "retro-amber": {
+    id: "retro-amber",
+    name: "Retro Amber",
+    description: "Hangat ala kaset VHS & vlog nostalgia 90-an.",
+    category: "retro",
+    animation: "fade",
+    wordsPerBeat: 3,
+    fontSizePx: 46,
+    primaryColor: "#FEF3C7",
+    activeColor: "#F59E0B",
+    outlineColor: "#1C1917",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 4,
+    shadowPx: 3,
+    recommendedFont: "Bebas Neue",
+  },
+  "comic-bang": {
+    id: "comic-bang",
+    name: "Komik Pop",
+    description: "Gaya komik miring penuh aksi dengan border tebal.",
+    category: "retro",
+    animation: "bounce",
+    wordsPerBeat: 2,
+    fontSizePx: 56,
+    primaryColor: "#FFFFFF",
+    activeColor: "#FACC15",
+    outlineColor: "#000000",
+    bgColor: "transparent",
+    uppercase: true,
+    italic: true,
+    letterSpacing: 1,
+    outlinePx: 6,
+    shadowPx: 3,
+    recommendedFont: "Bangers",
+  },
+  "sunset-coral": {
+    id: "sunset-coral",
+    name: "Sunset Coral",
+    description: "Cerah hangat untuk lifestyle, kuliner & travel.",
+    category: "retro",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 46,
+    primaryColor: "#FFFDF9",
+    activeColor: "#FB7185",
+    outlineColor: "#1F2937",
+    bgColor: "transparent",
+    uppercase: false,
+    outlinePx: 4,
+    shadowPx: 2,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "mint-fresh": {
+    id: "mint-fresh",
+    name: "Mint Fresh",
+    description: "Segar & modern untuk konten edukasi & review.",
+    category: "retro",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 46,
+    primaryColor: "#FFFFFF",
+    activeColor: "#34D399",
+    outlineColor: "#064E3B",
+    bgColor: "transparent",
+    uppercase: false,
+    outlinePx: 4,
+    shadowPx: 2,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "coffee-cream": {
+    id: "coffee-cream",
+    name: "Kopi Hangat",
+    description: "Kartu espresso hangat dengan sorot karamel krem.",
+    category: "retro",
+    animation: "fade",
+    wordsPerBeat: 3,
+    fontSizePx: 42,
+    primaryColor: "#FEF3C7",
+    activeColor: "#F59E0B",
+    outlineColor: "#292524",
+    bgColor: "rgba(41,37,36,0.9)",
+    uppercase: false,
+    boxMode: "box",
+    outlinePx: 9,
+    shadowPx: 0,
+    recommendedFont: "Poppins ExtraBold",
+  },
+
+  // --- KARAOKE & STORY (4) ---
+  "karaoke-sweep": {
+    id: "karaoke-sweep",
+    name: "Karaoke Sweep",
+    description: "Isian warna mengalir mulus per kata saat diucapkan.",
+    category: "karaoke",
+    animation: "sweep",
+    wordsPerBeat: 4,
+    fontSizePx: 46,
+    primaryColor: "#E2E8F0",
+    activeColor: "#FFB703",
+    outlineColor: "#0B0E11",
+    bgColor: "transparent",
+    uppercase: false,
+    outlinePx: 4,
+    shadowPx: 2,
+    recommendedFont: "Poppins ExtraBold",
+  },
+  "keyword-gold": {
+    id: "keyword-gold",
+    name: "Sorot Emas",
+    description: "Kata aktif membesar halus berwarna emas cerah.",
+    category: "karaoke",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 48,
+    primaryColor: "#F8FAFC",
+    activeColor: "#FBBF24",
+    outlineColor: "#111318",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 4,
+    shadowPx: 3,
+    recommendedFont: "Archivo Black",
+  },
+  "dual-contrast": {
+    id: "dual-contrast",
+    name: "Kontras Ganda",
+    description: "Kata biasa redup, kata aktif menyala Tangerine.",
+    category: "karaoke",
+    animation: "pop",
+    wordsPerBeat: 3,
+    fontSizePx: 48,
+    primaryColor: "#94A3B8",
+    activeColor: "#FF6B1A",
+    outlineColor: "#0B0E11",
+    bgColor: "transparent",
+    uppercase: true,
+    outlinePx: 4,
+    shadowPx: 2,
+    recommendedFont: "Poppins Black",
+  },
+  "whisper-fade": {
+    id: "whisper-fade",
+    name: "Soft Reveal",
+    description: "Muncul perlahan halus cocok untuk storytelling tenang.",
+    category: "karaoke",
+    animation: "fade",
+    wordsPerBeat: 4,
+    fontSizePx: 40,
+    primaryColor: "#FFFFFF",
+    activeColor: "#FFB703",
+    outlineColor: "#09090B",
+    bgColor: "transparent",
+    uppercase: false,
+    outlinePx: 3,
+    shadowPx: 2,
+    recommendedFont: "Poppins ExtraBold",
+  },
+};
+
+export const CAPTION_STYLE_LIST: CaptionStylePreset[] = Object.values(CAPTION_STYLE_PRESETS);
+
+export interface FreeGoogleFontEntry {
+  id: string;
+  familyName: string;
+  fileName: string;
+  url: string;
+  license: "OFL-1.1";
+  tag: string;
+}
+
+/**
+ * Curated static OFL-1.1 fonts verified HTTP 200 on google/fonts for reliable libass rendering.
+ */
+export const FREE_GOOGLE_FONT_CATALOG: FreeGoogleFontEntry[] = [
+  {
+    id: "anton",
+    familyName: "Anton",
+    fileName: "Anton-Regular.ttf",
+    url: "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf",
+    license: "OFL-1.1",
+    tag: "Hormozi / Viral",
+  },
+  {
+    id: "archivo-black",
+    familyName: "Archivo Black",
+    fileName: "ArchivoBlack-Regular.ttf",
+    url: "https://raw.githubusercontent.com/google/fonts/main/ofl/archivoblack/ArchivoBlack-Regular.ttf",
+    license: "OFL-1.1",
+    tag: "Bold / Tech",
+  },
+  {
+    id: "bangers",
+    familyName: "Bangers",
+    fileName: "Bangers-Regular.ttf",
+    url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bangers/Bangers-Regular.ttf",
+    license: "OFL-1.1",
+    tag: "Komik / Pop",
+  },
+  {
+    id: "bebas-neue",
+    familyName: "Bebas Neue",
+    fileName: "BebasNeue-Regular.ttf",
+    url: "https://raw.githubusercontent.com/google/fonts/main/ofl/bebasneue/BebasNeue-Regular.ttf",
+    license: "OFL-1.1",
+    tag: "Dokumenter",
+  },
+  {
+    id: "poppins-extrabold",
+    familyName: "Poppins ExtraBold",
+    fileName: "Poppins-ExtraBold.ttf",
+    url: "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-ExtraBold.ttf",
+    license: "OFL-1.1",
+    tag: "Modern / Edu",
+  },
+  {
+    id: "poppins-black",
+    familyName: "Poppins Black",
+    fileName: "Poppins-Black.ttf",
+    url: "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Black.ttf",
+    license: "OFL-1.1",
+    tag: "Chunky Reels",
+  },
+];

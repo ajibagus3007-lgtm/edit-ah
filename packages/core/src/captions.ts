@@ -1,5 +1,6 @@
 import {
   AssetTranscript,
+  CAPTION_STYLE_PRESETS,
   CaptionConfig,
   EditAhProject,
   makeUniqueId,
@@ -145,10 +146,21 @@ function formatAssTimestamp(ticks: number): string {
 }
 
 /**
- * Converts #RRGGBB CSS color to ASS &HAABBGGRR format (little-endian BGR).
+ * Converts #RRGGBB or rgba(r,g,b,a) CSS colors to ASS &HAABBGGRR format.
+ * Note: ASS alpha is inverted (00 = opaque, FF = transparent).
  */
 export function cssHexToAssBgr(hex: string, alphaHex = "00"): string {
-  const cleaned = hex.trim().replace(/^#/, "");
+  const trimmed = hex.trim();
+  const rgbaMatch = trimmed.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+  if (rgbaMatch) {
+    const r = Math.min(255, Math.max(0, Number(rgbaMatch[1]))).toString(16).padStart(2, "0").toUpperCase();
+    const g = Math.min(255, Math.max(0, Number(rgbaMatch[2]))).toString(16).padStart(2, "0").toUpperCase();
+    const b = Math.min(255, Math.max(0, Number(rgbaMatch[3]))).toString(16).padStart(2, "0").toUpperCase();
+    const aFloat = rgbaMatch[4] !== undefined ? Math.min(1, Math.max(0, Number(rgbaMatch[4]))) : 1;
+    const assA = Math.round((1 - aFloat) * 255).toString(16).padStart(2, "0").toUpperCase();
+    return `&H${assA}${b}${g}${r}`;
+  }
+  const cleaned = trimmed.replace(/^#/, "");
   if (cleaned.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(cleaned)) {
     return `&H${alphaHex}FFFFFF`;
   }
@@ -181,12 +193,25 @@ export function generateAssFromBeats(
   width: number,
   height: number
 ): string {
+  const preset = CAPTION_STYLE_PRESETS[config.styleId];
   const primary = cssHexToAssBgr(config.primaryColor, "00");
   const active = cssHexToAssBgr(config.activeColor, "00");
-  const outline = cssHexToAssBgr(config.outlineColor, "00");
-  const isBoxStyle = config.styleId === "karaoke-box" || config.styleId === "glow-creator";
-  const backColour = isBoxStyle ? "&H660B0E11" : "&H80000000";
+  const isBoxStyle =
+    preset?.boxMode === "box" ||
+    (config.bgColor !== "transparent" && Boolean(config.bgColor));
+  const outline = isBoxStyle
+    ? cssHexToAssBgr(config.bgColor, "20")
+    : cssHexToAssBgr(config.outlineColor, "00");
+  const backColour = isBoxStyle
+    ? cssHexToAssBgr(config.bgColor, "20")
+    : "&H80000000";
   const borderStyle = isBoxStyle ? 3 : 1;
+  const outlinePx = preset?.outlinePx ?? (isBoxStyle ? 8 : 4);
+  const shadowPx = preset?.shadowPx ?? (isBoxStyle ? 0 : 2);
+  const italicFlag = preset?.italic ? -1 : 0;
+  const spacing = preset?.letterSpacing ?? 0;
+  const anim = preset?.animation ?? "pop";
+
   const scaleFactor = height >= 1600 ? 1.15 : 0.85;
   const fontSize = Math.round(config.fontSizePx * scaleFactor);
   const alignment = config.position === "top-safe" ? 8 : config.position === "center" ? 5 : 2;
@@ -208,31 +233,57 @@ export function generateAssFromBeats(
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: EditAh,${fontName},${fontSize},${primary},${active},${outline},${backColour},-1,0,0,0,100,100,0,0,${borderStyle},${isBoxStyle ? 8 : 4},2,${alignment},48,48,${marginV},1`,
+    `Style: EditAh,${fontName},${fontSize},${primary},${active},${outline},${backColour},-1,${italicFlag},0,0,100,100,${spacing},0,${borderStyle},${outlinePx},${shadowPx},${alignment},48,48,${marginV},1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
   ];
 
   for (const beat of beats) {
+    if (anim === "sweep") {
+      // Smooth karaoke fill sweep across the whole beat using \kf centiseconds
+      const start = beat.startTicks;
+      const end = beat.endTicks;
+      if (end <= start) continue;
+      const rendered = beat.words
+        .map((w) => {
+          const durCs = Math.max(4, Math.round(ticksToSeconds(w.endTicks - w.startTicks) * 100));
+          const txt = sanitizeAssText(config.uppercase ? w.text.toUpperCase() : w.text);
+          return `{\\kf${durCs}}${txt}`;
+        })
+        .join(" ");
+      lines.push(
+        `Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},EditAh,,0,0,0,,{\\1c${active}\\2c${primary}}${rendered}`
+      );
+      continue;
+    }
+
     for (let i = 0; i < beat.words.length; i++) {
       const start = i === 0 ? beat.startTicks : beat.words[i].startTicks;
       const end =
         i === beat.words.length - 1 ? beat.endTicks : beat.words[i + 1].startTicks;
       if (end <= start) continue;
 
+      const prefix = anim === "fade" && i === 0 ? "{\\fad(85,55)}" : "";
       const rendered = beat.words
         .map((w, idx) => {
           const txt = sanitizeAssText(config.uppercase ? w.text.toUpperCase() : w.text);
-          if (idx === i) {
-            return `{\\c${active}\\fscx108\\fscy108}${txt}{\\r}`;
+          if (idx !== i) return txt;
+          if (anim === "slam") {
+            return `{\\c${active}\\fscx132\\fscy132\\t(0,110,\\fscx100\\fscy100)}${txt}{\\r}`;
           }
-          return txt;
+          if (anim === "bounce") {
+            return `{\\c${active}\\fscx92\\fscy120\\t(0,70,\\fscx112\\fscy96)\\t(70,130,\\fscx104\\fscy104)}${txt}{\\r}`;
+          }
+          if (anim === "pop") {
+            return `{\\c${active}\\fscx114\\fscy114\\t(0,90,\\fscx106\\fscy106)}${txt}{\\r}`;
+          }
+          return `{\\c${active}}${txt}{\\r}`;
         })
         .join(" ");
 
       lines.push(
-        `Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},EditAh,,0,0,0,,${rendered}`
+        `Dialogue: 0,${formatAssTimestamp(start)},${formatAssTimestamp(end)},EditAh,,0,0,0,,${prefix}${rendered}`
       );
     }
   }

@@ -5,7 +5,7 @@ export type FpsOption = 24 | 25 | 30 | 60;
 export type ExportResolution = "720p" | "1080p";
 export type LoudnessTarget = -14 | -16 | -23;
 export type TrackKind = "video" | "audio";
-export type TrackRole = "overlay" | "main" | "dialogue" | "music";
+export type TrackRole = "overlay" | "main" | "dialogue" | "music" | "sfx";
 export type AssetKind = "video" | "audio" | "image";
 export type AudioChannelMode = "stereo" | "mono-sum" | "fill-left" | "fill-right";
 export type EqBandType = "highpass" | "peaking" | "highshelf" | "lowpass";
@@ -181,12 +181,18 @@ export interface RoughCutConfig {
   ignoredFillers: string[];
 }
 
-export type CaptionStyleId =
-  | "capcut-pop"
-  | "karaoke-box"
-  | "clean-minimal"
-  | "bounce-bold"
-  | "glow-creator";
+export {
+  CAPTION_STYLE_PRESETS,
+  CAPTION_STYLE_LIST,
+  FREE_GOOGLE_FONT_CATALOG,
+  type CaptionStyleId,
+  type CaptionCategory,
+  type CaptionAnimationMode,
+  type CaptionStylePreset,
+  type FreeGoogleFontEntry,
+} from "./caption-templates.js";
+import type { CaptionStyleId } from "./caption-templates.js";
+import { CAPTION_STYLE_PRESETS } from "./caption-templates.js";
 
 export type CaptionPosition = "bottom-safe" | "center" | "top-safe";
 
@@ -224,18 +230,61 @@ export type TransitionType =
   | "fade"
   | "fadeblack"
   | "fadewhite"
+  | "fadegrays"
+  | "fadefast"
+  | "fadeslow"
+  | "dissolve"
   | "wipeleft"
   | "wiperight"
+  | "wipeup"
+  | "wipedown"
+  | "wipetl"
+  | "wipetr"
+  | "wipebl"
+  | "wipebr"
   | "slideleft"
   | "slideright"
   | "slideup"
+  | "slidedown"
+  | "coverleft"
+  | "coverright"
+  | "coverup"
+  | "coverdown"
+  | "revealleft"
+  | "revealright"
+  | "revealup"
+  | "revealdown"
   | "smoothleft"
   | "smoothright"
+  | "smoothup"
+  | "smoothdown"
   | "circleopen"
+  | "circleclose"
+  | "circlecrop"
+  | "rectcrop"
+  | "vertopen"
+  | "vertclose"
+  | "horzopen"
+  | "horzclose"
+  | "diagtl"
+  | "diagtr"
+  | "diagbl"
+  | "diagbr"
+  | "hlslice"
+  | "hrslice"
+  | "vuslice"
+  | "vdslice"
+  | "hlwind"
+  | "hrwind"
+  | "vuwind"
+  | "vdwind"
+  | "hblur"
+  | "squeezeh"
+  | "squeezev"
   | "zoomin"
   | "pixelize"
-  | "dissolve"
-  | "radial";
+  | "radial"
+  | "distance";
 
 export interface ClipTransition {
   type: TransitionType;
@@ -673,82 +722,6 @@ export function createDefaultRoughCutConfig(): RoughCutConfig {
   };
 }
 
-export interface CaptionStylePreset {
-  id: CaptionStyleId;
-  name: string;
-  description: string;
-  wordsPerBeat: number;
-  fontSizePx: number;
-  primaryColor: string;
-  activeColor: string;
-  outlineColor: string;
-  bgColor: string;
-  uppercase: boolean;
-}
-
-export const CAPTION_STYLE_PRESETS: Record<CaptionStyleId, CaptionStylePreset> = {
-  "capcut-pop": {
-    id: "capcut-pop",
-    name: "CapCut Pop",
-    description: "Kata aktif menyala oranye-kuning dengan outline tegas.",
-    wordsPerBeat: 3,
-    fontSizePx: 48,
-    primaryColor: "#FFFFFF",
-    activeColor: "#FFB703",
-    outlineColor: "#0B0E11",
-    bgColor: "transparent",
-    uppercase: true,
-  },
-  "karaoke-box": {
-    id: "karaoke-box",
-    name: "Karaoke Box",
-    description: "Kotak gelap semi-transparan dengan sorot kata kontras.",
-    wordsPerBeat: 3,
-    fontSizePx: 44,
-    primaryColor: "#F4F4F5",
-    activeColor: "#FF7A18",
-    outlineColor: "#000000",
-    bgColor: "rgba(11,14,17,0.78)",
-    uppercase: false,
-  },
-  "clean-minimal": {
-    id: "clean-minimal",
-    name: "Clean Minimal",
-    description: "Bersih ala edukasi modern, nyaman dibaca panjang.",
-    wordsPerBeat: 4,
-    fontSizePx: 38,
-    primaryColor: "#FFFFFF",
-    activeColor: "#38BDF8",
-    outlineColor: "#111827",
-    bgColor: "transparent",
-    uppercase: false,
-  },
-  "bounce-bold": {
-    id: "bounce-bold",
-    name: "Bounce Bold",
-    description: "Ritme cepat 2 kata per beat untuk hook 3 detik pertama.",
-    wordsPerBeat: 2,
-    fontSizePx: 54,
-    primaryColor: "#FFFFFF",
-    activeColor: "#22C55E",
-    outlineColor: "#09090B",
-    bgColor: "transparent",
-    uppercase: true,
-  },
-  "glow-creator": {
-    id: "glow-creator",
-    name: "Glow Creator",
-    description: "Gaya dinamis kontras tinggi untuk Reels dan Shorts.",
-    wordsPerBeat: 3,
-    fontSizePx: 46,
-    primaryColor: "#F8FAFC",
-    activeColor: "#F43F5E",
-    outlineColor: "#0B0E11",
-    bgColor: "rgba(0,0,0,0.45)",
-    uppercase: true,
-  },
-};
-
 export function createDefaultCaptionConfig(): CaptionConfig {
   const preset = CAPTION_STYLE_PRESETS["capcut-pop"];
   return {
@@ -775,30 +748,13 @@ export function cloneTranscript(t: AssetTranscript): AssetTranscript {
   };
 }
 
-export interface TransitionCatalogItem {
-  type: Exclude<TransitionType, "none">;
-  name: string;
-  category: "halus" | "gerak" | "dinamis";
-  defaultDurationSec: number;
-}
-
-export const TRANSITION_CATALOG: TransitionCatalogItem[] = [
-  { type: "fade", name: "Cross Fade", category: "halus", defaultDurationSec: 0.35 },
-  { type: "dissolve", name: "Dissolve", category: "halus", defaultDurationSec: 0.4 },
-  { type: "fadeblack", name: "Fade Black", category: "halus", defaultDurationSec: 0.4 },
-  { type: "fadewhite", name: "Flash White", category: "dinamis", defaultDurationSec: 0.25 },
-  { type: "smoothleft", name: "Whip Push Kiri", category: "gerak", defaultDurationSec: 0.35 },
-  { type: "smoothright", name: "Whip Push Kanan", category: "gerak", defaultDurationSec: 0.35 },
-  { type: "slideleft", name: "Slide Kiri", category: "gerak", defaultDurationSec: 0.35 },
-  { type: "slideright", name: "Slide Kanan", category: "gerak", defaultDurationSec: 0.35 },
-  { type: "slideup", name: "Slide Atas", category: "gerak", defaultDurationSec: 0.35 },
-  { type: "wipeleft", name: "Wipe Kiri", category: "gerak", defaultDurationSec: 0.35 },
-  { type: "wiperight", name: "Wipe Kanan", category: "gerak", defaultDurationSec: 0.35 },
-  { type: "zoomin", name: "Zoom Punch", category: "dinamis", defaultDurationSec: 0.3 },
-  { type: "circleopen", name: "Circle Open", category: "dinamis", defaultDurationSec: 0.4 },
-  { type: "radial", name: "Radial Spin", category: "dinamis", defaultDurationSec: 0.35 },
-  { type: "pixelize", name: "Pixelize Glitch", category: "dinamis", defaultDurationSec: 0.3 },
-];
+export {
+  TRANSITION_CATALOG,
+  getDefaultSfxIdForTransition,
+  type TransitionCatalogItem,
+  type TransitionCategory,
+  type SfxCatalogEntry,
+} from "./transitions-catalog.js";
 
 export interface VideoFxCatalogItem {
   id: Exclude<VideoFxId, "none">;
@@ -1096,6 +1052,58 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
     ? rawPartial.overlays.map((o) => ({ ...o }))
     : [];
 
+  const normalizedTracks = project.tracks.map((track) => {
+    const rack =
+      track.kind === "audio"
+        ? track.audioRack
+          ? cloneAudioRack(track.audioRack)
+          : createDefaultAudioRack()
+        : undefined;
+    return {
+      ...track,
+      ...(track.kind === "audio" ? { audioRack: rack } : {}),
+      clips: track.clips.map((clip) => ({
+        ...clip,
+        transform: {
+          ...clip.transform,
+          ...(Array.isArray(clip.transform.keyframes)
+            ? {
+                keyframes: clip.transform.keyframes
+                  .map((k) => ({ ...k }))
+                  .sort((a, b) => a.offsetTicks - b.offsetTicks),
+              }
+            : {}),
+        },
+        audio: {
+          ...clip.audio,
+          keyframes: Array.isArray(clip.audio.keyframes)
+            ? clip.audio.keyframes
+                .map((k) => ({ ...k }))
+                .sort((a, b) => a.offsetTicks - b.offsetTicks)
+            : [],
+        },
+      })),
+    };
+  });
+
+  // Auto-add A3 SFX track when upgrading older saved projects
+  if (!normalizedTracks.some((t) => t.role === "sfx")) {
+    normalizedTracks.push({
+      id: "a3-sfx",
+      name: "A3 SFX",
+      kind: "audio",
+      role: "sfx",
+      order: normalizedTracks.length,
+      muted: false,
+      solo: false,
+      locked: false,
+      volumeDb: -8,
+      pan: 0,
+      audioRack: createDefaultAudioRack(),
+      clips: [],
+    });
+  }
+
   return {
     ...project,
     settings: {
@@ -1109,39 +1117,7 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
     customFonts,
     customLuts,
     overlays,
-    tracks: project.tracks.map((track) => {
-      const rack =
-        track.kind === "audio"
-          ? track.audioRack
-            ? cloneAudioRack(track.audioRack)
-            : createDefaultAudioRack()
-          : undefined;
-      return {
-        ...track,
-        ...(track.kind === "audio" ? { audioRack: rack } : {}),
-        clips: track.clips.map((clip) => ({
-          ...clip,
-          transform: {
-            ...clip.transform,
-            ...(Array.isArray(clip.transform.keyframes)
-              ? {
-                  keyframes: clip.transform.keyframes
-                    .map((k) => ({ ...k }))
-                    .sort((a, b) => a.offsetTicks - b.offsetTicks),
-                }
-              : {}),
-          },
-          audio: {
-            ...clip.audio,
-            keyframes: Array.isArray(clip.audio.keyframes)
-              ? clip.audio.keyframes
-                  .map((k) => ({ ...k }))
-                  .sort((a, b) => a.offsetTicks - b.offsetTicks)
-              : [],
-          },
-        })),
-      };
-    }),
+    tracks: normalizedTracks,
   };
 }
 
@@ -1302,6 +1278,20 @@ export function createDefaultProject(title = "Proyek Baru"): EditAhProject {
         solo: false,
         locked: false,
         volumeDb: -6,
+        pan: 0,
+        audioRack: createDefaultAudioRack(),
+        clips: [],
+      },
+      {
+        id: "a3-sfx",
+        name: "A3 SFX",
+        kind: "audio",
+        role: "sfx",
+        order: 4,
+        muted: false,
+        solo: false,
+        locked: false,
+        volumeDb: -8,
         pan: 0,
         audioRack: createDefaultAudioRack(),
         clips: [],

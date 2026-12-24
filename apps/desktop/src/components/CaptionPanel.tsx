@@ -1,9 +1,10 @@
 import React, { useRef, useState } from "react";
 import {
   buildActiveCaptionBeats,
-  CAPTION_STYLE_PRESETS,
+  CAPTION_STYLE_LIST,
+  CaptionCategory,
   CaptionPosition,
-  CaptionStyleId,
+  FREE_GOOGLE_FONT_CATALOG,
   secondsToTicks,
   ticksToSeconds,
 } from "@editah/core";
@@ -11,6 +12,7 @@ import { Download, Plus, Trash2, Type, Upload } from "lucide-react";
 import {
   exportCaptionsFile,
   getCustomFontFileUrl,
+  installGoogleFont,
   uploadLocalFont,
 } from "../api/engineClient";
 import { useEditorStore } from "../store/useEditorStore";
@@ -29,10 +31,43 @@ export function CaptionPanel() {
 
   const fontInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [installingFontId, setInstallingFontId] = useState<string | null>(null);
+  const [capCategory, setCapCategory] = useState<"all" | CaptionCategory>("all");
+  const [capQuery, setCapQuery] = useState("");
 
   const beats = buildActiveCaptionBeats(project);
   const cap = project.captions;
   const overlays = project.overlays ?? [];
+
+  const filteredStyles = CAPTION_STYLE_LIST.filter((p) => {
+    if (capCategory !== "all" && p.category !== capCategory) return false;
+    if (capQuery.trim()) {
+      const q = capQuery.toLowerCase();
+      return p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q);
+    }
+    return true;
+  });
+
+  const handleInstallGoogleFont = async (fontId: string) => {
+    setInstallingFontId(fontId);
+    try {
+      const font = await installGoogleFont(fontId);
+      if (typeof FontFace !== "undefined") {
+        const ff = new FontFace(font.familyName, `url(${getCustomFontFileUrl(font.fileName)})`);
+        await ff.load();
+        document.fonts.add(ff);
+      }
+      addCustomFont(font);
+      setToast({ kind: "success", text: `Font gratis "${font.familyName}" terpasang & aktif.` });
+    } catch (err) {
+      setToast({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Gagal memasang font Google.",
+      });
+    } finally {
+      setInstallingFontId(null);
+    }
+  };
 
   const handleUploadFont = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -108,44 +143,101 @@ export function CaptionPanel() {
         )}
       </div>
 
-      {/* 5 CapCut-Class Style Presets */}
+      {/* 30 Viral Caption Style Presets with Search & Category Filter */}
       <div
-        className="rounded-lg border p-2.5 space-y-1.5"
+        className="rounded-lg border p-2.5 space-y-2"
         style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
       >
-        <p className="text-xs font-semibold">Gaya Caption</p>
-        <div className="grid grid-cols-1 gap-1.5">
-          {(Object.keys(CAPTION_STYLE_PRESETS) as CaptionStyleId[]).map((sid) => {
-            const preset = CAPTION_STYLE_PRESETS[sid];
-            const active = cap.styleId === sid;
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-semibold">Template Caption Kekinian</p>
+          <span className="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+            {CAPTION_STYLE_LIST.length} style
+          </span>
+        </div>
+
+        <input
+          type="search"
+          value={capQuery}
+          onChange={(e) => setCapQuery(e.target.value)}
+          placeholder="Cari Hormozi, Karaoke, Neon..."
+          className="h-7 w-full rounded-md border px-2 text-[11px]"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            borderColor: "var(--border)",
+            color: "var(--text-primary)",
+          }}
+        />
+
+        <div className="flex flex-wrap gap-1">
+          {(
+            [
+              { id: "all", label: `Semua (${CAPTION_STYLE_LIST.length})` },
+              { id: "viral", label: "Viral" },
+              { id: "box", label: "Box" },
+              { id: "minimal", label: "Minimal" },
+              { id: "neon", label: "Neon" },
+              { id: "retro", label: "Retro" },
+              { id: "karaoke", label: "Karaoke" },
+            ] as const
+          ).map((cat) => {
+            const active = capCategory === cat.id;
             return (
               <button
-                key={sid}
+                key={cat.id}
                 type="button"
-                data-testid={`caption-style-${sid}`}
-                onClick={() => updateCaptions({ styleId: sid })}
-                className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                onClick={() => setCapCategory(cat.id)}
+                className="rounded-full border px-2 py-0.5 text-[9px] font-semibold"
+                style={{
+                  borderColor: active ? "var(--accent)" : "var(--border)",
+                  backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                {cat.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid max-h-64 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
+          {filteredStyles.map((preset) => {
+            const active = cap.styleId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`caption-style-${preset.id}`}
+                onClick={() => updateCaptions({ styleId: preset.id })}
+                className="flex flex-col gap-1 rounded-md border p-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
                 style={{
                   borderColor: active ? "var(--accent)" : "var(--border)",
                   backgroundColor: active ? "var(--accent-soft)" : "var(--bg-app)",
                 }}
               >
-                <div className="min-w-0">
-                  <p
-                    className="text-[11px] font-semibold"
-                    style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
-                  >
-                    {preset.name}
-                  </p>
-                  <p className="truncate text-[10px]" style={{ color: "var(--text-muted)" }}>
-                    {preset.description}
-                  </p>
+                <div
+                  className="flex h-7 w-full items-center justify-center rounded px-1 text-[10px] font-extrabold leading-none"
+                  style={{
+                    backgroundColor:
+                      preset.boxMode === "box" ? preset.bgColor : "#111318",
+                    letterSpacing: preset.letterSpacing ? `${preset.letterSpacing * 0.3}px` : undefined,
+                    fontStyle: preset.italic ? "italic" : "normal",
+                    textTransform: preset.uppercase ? "uppercase" : "none",
+                  }}
+                >
+                  <span style={{ color: preset.primaryColor }}>Kata</span>
+                  <span className="ml-1" style={{ color: preset.activeColor }}>
+                    Pop
+                  </span>
                 </div>
                 <span
-                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/20"
-                  style={{ backgroundColor: preset.activeColor }}
-                  aria-hidden="true"
-                />
+                  className="truncate text-[10px] font-semibold leading-tight"
+                  style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
+                >
+                  {preset.name}
+                </span>
+                <span className="text-[9px] capitalize" style={{ color: "var(--text-muted)" }}>
+                  {preset.animation} | {preset.wordsPerBeat} kata
+                </span>
               </button>
             );
           })}
@@ -215,6 +307,36 @@ export function CaptionPanel() {
             <Upload className="h-3 w-3" aria-hidden="true" />
             <span>{busy ? "Mengimpor..." : "Import Font (.ttf/.otf/.woff2)"}</span>
           </button>
+
+          <div className="pt-1 space-y-1">
+            <p className="text-[10px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+              1-Klik Font Viral (Gratis OFL):
+            </p>
+            <div className="grid grid-cols-2 gap-1">
+              {FREE_GOOGLE_FONT_CATALOG.map((gf) => {
+                const installed = project.customFonts.some((f) => f.fileName === gf.fileName);
+                const loading = installingFontId === gf.id;
+                return (
+                  <button
+                    key={gf.id}
+                    type="button"
+                    data-testid={`install-font-${gf.id}`}
+                    disabled={loading}
+                    onClick={() => void handleInstallGoogleFont(gf.id)}
+                    className="flex h-7 items-center justify-between rounded border px-1.5 text-[10px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                    style={{
+                      borderColor: installed ? "var(--success)" : "var(--border)",
+                      backgroundColor: installed ? "var(--success-soft)" : "var(--bg-app)",
+                      color: installed ? "var(--success)" : "var(--text-primary)",
+                    }}
+                  >
+                    <span className="truncate">{loading ? "Unduh..." : gf.familyName}</span>
+                    {installed && <span className="ml-1 shrink-0 text-[9px]">OK</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         <div className="space-y-0.5">

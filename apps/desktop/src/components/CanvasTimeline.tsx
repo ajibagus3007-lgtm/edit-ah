@@ -66,6 +66,7 @@ export function CanvasTimeline() {
   const zoomPxPerSec = useEditorStore((s) => s.zoomPxPerSec);
   const activeTool = useEditorStore((s) => s.activeTool);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
+  const safeSnapTicks = useEditorStore((s) => s.musicBeatTicks);
   const selectedClipId = useEditorStore((s) => s.selectedClipId);
 
   const setPlayheadTicks = useEditorStore((s) => s.setPlayheadTicks);
@@ -177,6 +178,21 @@ export function CanvasTimeline() {
         ctx.fillRect(bx, RULER_HEIGHT - 4, bw, 3);
       }
       ctx.globalAlpha = 1;
+    }
+
+    // Amber diamond beat markers on ruler when music beats are detected
+    if (safeSnapTicks.length > 0) {
+      ctx.fillStyle = "#FFB703";
+      for (const bt of safeSnapTicks) {
+        const bx = ticksToSeconds(bt) * zoomPxPerSec;
+        ctx.beginPath();
+        ctx.moveTo(bx, RULER_HEIGHT - 10);
+        ctx.lineTo(bx + 4, RULER_HEIGHT - 5);
+        ctx.lineTo(bx, RULER_HEIGHT);
+        ctx.lineTo(bx - 4, RULER_HEIGHT - 5);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
     // Tracks
@@ -372,7 +388,7 @@ export function CanvasTimeline() {
     ctx.lineTo(px - 6, 8);
     ctx.closePath();
     ctx.fill();
-  }, [project, waveforms, theme, playheadTicks, zoomPxPerSec, selectedClipId, canvasW, canvasH, totalSec]);
+  }, [project, waveforms, theme, playheadTicks, zoomPxPerSec, selectedClipId, safeSnapTicks, canvasW, canvasH, totalSec]);
 
   const getCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -400,7 +416,7 @@ export function CanvasTimeline() {
 
   const getSnapTick = (rawTicks: number, excludeClipId?: string): number => {
     if (!snapEnabled) return rawTicks;
-    const candidates: number[] = [0, playheadTicks];
+    const candidates: number[] = [0, playheadTicks, ...safeSnapTicks];
     for (const t of project.tracks) {
       for (const c of t.clips) {
         if (c.id === excludeClipId) continue;
@@ -524,7 +540,7 @@ export function CanvasTimeline() {
   return (
     <section
       aria-label="Timeline editing multi-track"
-      className="flex h-[180px] md:h-[248px] shrink-0 flex-col border-t"
+      className="flex h-[200px] md:h-[290px] shrink-0 flex-col border-t"
       style={{
         backgroundColor: "var(--bg-panel)",
         borderColor: "var(--border)",
@@ -687,14 +703,15 @@ export function CanvasTimeline() {
         </div>
       </div>
 
-      {/* Track Headers + Virtualized Canvas */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      {/* Track Headers + Virtualized Canvas (shared vertical scroll so all 5 tracks stay aligned) */}
+      <div className="flex flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         {/* Track Labels */}
         <div
           className="w-28 sm:w-36 shrink-0 border-r"
           style={{
             backgroundColor: "var(--bg-panel)",
             borderColor: "var(--border)",
+            minHeight: `${canvasH}px`,
           }}
         >
           <div
@@ -756,7 +773,7 @@ export function CanvasTimeline() {
         <div
           ref={scrollRef}
           data-testid="timeline-dropzone"
-          className="relative flex-1 overflow-x-auto overflow-y-auto"
+          className="relative flex-1 overflow-x-auto overflow-y-hidden"
           style={{
             backgroundColor: "var(--bg-canvas)",
             outline: dragOverTimeline ? "2px dashed var(--accent)" : "none",
@@ -788,6 +805,7 @@ export function CanvasTimeline() {
             const snapCandidates = [
               0,
               playheadTicks,
+              ...safeSnapTicks,
               ...project.tracks.flatMap((t) =>
                 t.clips.flatMap((c) => [c.timelineStartTicks, c.timelineStartTicks + c.durationTicks])
               ),

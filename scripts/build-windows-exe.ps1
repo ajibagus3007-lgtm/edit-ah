@@ -59,6 +59,11 @@ Copy-Item (Join-Path $Root "apps\desktop\dist") -Destination $DesktopDst -Recurs
 if (Test-Path (Join-Path $Root "assets\motion")) {
   Copy-Item (Join-Path $Root "assets\motion\*") -Destination $MotionDst -Force
 }
+$SfxDst = Join-Path $StageApp "assets\sfx"
+if (Test-Path (Join-Path $Root "assets\sfx")) {
+  New-Item -ItemType Directory -Force -Path $SfxDst | Out-Null
+  Copy-Item (Join-Path $Root "assets\sfx\*") -Destination $SfxDst -Force
+}
 
 $SmokeNodeExe = "node"
 $OrigPath = $env:PATH

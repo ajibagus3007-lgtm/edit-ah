@@ -36,6 +36,8 @@ import {
 } from "../api/engineClient";
 import { eventHasFiles, importDroppedFiles } from "../lib/mediaDrop";
 import { LeftTab, useEditorStore } from "../store/useEditorStore";
+import { RAM_PROFILE_CONFIGS, ramFrameCache } from "../preview/ramFrameCache";
+import type { RamPerformanceProfile } from "../api/engineClient";
 import { CaptionPanel } from "./CaptionPanel";
 import { CloudAccountCard } from "./CloudAccountCard";
 import { CreativeFxPanel } from "./CreativeFxPanel";
@@ -58,6 +60,8 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
   const setAutoDucking = useEditorStore((s) => s.setAutoDucking);
   const openAudioRackForTrack = useEditorStore((s) => s.openAudioRackForTrack);
   const clearCache = useEditorStore((s) => s.clearCache);
+  const ramProfile = useEditorStore((s) => s.ramProfile);
+  const setRamProfile = useEditorStore((s) => s.setRamProfile);
   const setToast = useEditorStore((s) => s.setToast);
   const applyRelinkedProject = useEditorStore((s) => s.applyRelinkedProject);
   const replaceLoadedProject = useEditorStore((s) => s.replaceLoadedProject);
@@ -867,6 +871,63 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
                   className="h-4 w-4 accent-[var(--accent)]"
                 />
               </label>
+            </div>
+
+            <div
+              className="rounded-lg border p-2.5 space-y-2"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border)",
+              }}
+            >
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span>Profil Performa &amp; RAM</span>
+                <span className="font-mono text-[10px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+                  {ramFrameCache.getStats().usedMb} / {RAM_PROFILE_CONFIGS[ramProfile].budgetMb} MB
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(["saver", "balanced", "max"] as RamPerformanceProfile[]).map((mode) => {
+                  const active = ramProfile === mode;
+                  const shortLabel = mode === "saver" ? "1 GB" : mode === "balanced" ? "3 GB" : "6-8 GB";
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      data-testid={`ram-profile-${mode}`}
+                      onClick={() => {
+                        setRamProfile(mode);
+                        setToast({
+                          kind: "success",
+                          text: `Profil performa: ${RAM_PROFILE_CONFIGS[mode].label}.`,
+                        });
+                      }}
+                      className="h-8 rounded-md border text-[11px] font-bold transition-colors"
+                      style={{
+                        borderColor: active ? "var(--accent)" : "var(--border)",
+                        backgroundColor: active ? "var(--accent-soft)" : "var(--bg-app)",
+                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                    >
+                      {shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] leading-snug" style={{ color: "var(--text-muted)" }}>
+                {RAM_PROFILE_CONFIGS[ramProfile].description}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  ramFrameCache.clearAll();
+                  setToast({ kind: "info", text: "Cache frame RAM dibersihkan." });
+                }}
+                className="flex h-7 w-full items-center justify-center rounded-md border text-[10px] font-semibold hover:bg-[var(--bg-hover)]"
+                style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}
+              >
+                Bersihkan Cache Frame RAM
+              </button>
             </div>
 
             <div

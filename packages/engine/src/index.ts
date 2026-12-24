@@ -12,5 +12,6 @@ export * from "./editah-package.js";
 export * from "./font-manager.js";
 export * from "./lut-manager.js";
 export * from "./video-filtergraph.js";
+export * from "./motion-broll-baker.js";
 export * from "./exporter.js";
 export * from "./server.js";

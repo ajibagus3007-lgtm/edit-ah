@@ -162,14 +162,20 @@ namespace EditAhSetup
                     "$s.TargetPath = $exe; $s.WorkingDirectory = $dest; $s.IconLocation = $ico; $s.Description = 'EditAh! Desktop Video Editor'; $s.Save()\r\n" +
                     "$uninstallPs = @'\r\n" +
                     "$ErrorActionPreference = 'SilentlyContinue'\r\n" +
+                    "Add-Type -AssemblyName System.Windows.Forms\r\n" +
+                    "$ans = [System.Windows.Forms.MessageBox]::Show('Hapus EditAh! Desktop beserta shortcut dari komputer ini?', 'Uninstall EditAh!', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)\r\n" +
+                    "if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { exit 0 }\r\n" +
+                    "Set-Location $env:TEMP\r\n" +
                     "Get-Process -Name 'EditAh' | Stop-Process -Force\r\n" +
                     "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*EditAh*server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\r\n" +
+                    "Start-Sleep -Milliseconds 400\r\n" +
                     "$dest = '" + installDir.Replace("'", "''") + "'\r\n" +
                     "Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) 'EditAh!.lnk') -Force\r\n" +
                     "Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'EditAh!') -Recurse -Force\r\n" +
                     "Remove-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EditAh' -Recurse -Force\r\n" +
                     "$cmd = \"timeout /t 2 /nobreak >nul & rmdir /s /q `\"$dest`\"\"\r\n" +
-                    "Start-Process -FilePath 'cmd.exe' -ArgumentList \"/c $cmd\" -WindowStyle Hidden\r\n" +
+                    "Start-Process -FilePath 'cmd.exe' -ArgumentList \"/c $cmd\" -WorkingDirectory $env:TEMP -WindowStyle Hidden\r\n" +
+                    "[System.Windows.Forms.MessageBox]::Show('EditAh! Desktop berhasil dihapus dari sistem.', 'Uninstall Selesai', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null\r\n" +
                     "'@\r\n" +
                     "$unPsPath = Join-Path $dest 'Uninstall-EditAh.ps1'\r\n" +
                     "Set-Content -Path $unPsPath -Value $uninstallPs -Encoding UTF8\r\n" +
