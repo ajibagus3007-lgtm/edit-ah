@@ -171,6 +171,63 @@ export function addAssetToProject(
   return next;
 }
 
+export function removeAssetFromProject(
+  project: EditAhProject,
+  assetId: string
+): { project: EditAhProject; removedClipCount: number } {
+  const hasAsset = Boolean(project.assets[assetId]);
+  const hasTranscript = Boolean(project.transcripts?.[assetId]);
+  const hasRefs = project.tracks.some((t) => t.clips.some((c) => c.assetId === assetId));
+  if (!hasAsset && !hasTranscript && !hasRefs) {
+    return { project, removedClipCount: 0 };
+  }
+
+  const next = cloneProject(project);
+  let removedClipCount = 0;
+  let mainTrackAffected = false;
+
+  for (const track of next.tracks) {
+    const before = track.clips.length;
+    track.clips = track.clips.filter((c) => c.assetId !== assetId);
+    const removedHere = before - track.clips.length;
+    if (removedHere > 0) {
+      removedClipCount += removedHere;
+      if (track.role === "main") mainTrackAffected = true;
+    }
+  }
+
+  // Clear orphaned linkGroupId values that now only belong to a single clip
+  if (removedClipCount > 0) {
+    const linkCounts = new Map<string, number>();
+    for (const track of next.tracks) {
+      for (const clip of track.clips) {
+        if (clip.linkGroupId) {
+          linkCounts.set(clip.linkGroupId, (linkCounts.get(clip.linkGroupId) ?? 0) + 1);
+        }
+      }
+    }
+    for (const track of next.tracks) {
+      for (const clip of track.clips) {
+        if (clip.linkGroupId && (linkCounts.get(clip.linkGroupId) ?? 0) <= 1) {
+          clip.linkGroupId = undefined;
+        }
+      }
+    }
+  }
+
+  if (mainTrackAffected && next.settings.magneticMainTrack) {
+    const mainTrack = next.tracks.find((t) => t.role === "main");
+    if (mainTrack) compactTrackClips(mainTrack);
+  }
+
+  delete next.assets[assetId];
+  if (next.transcripts?.[assetId]) {
+    delete next.transcripts[assetId];
+  }
+
+  return { project: next, removedClipCount };
+}
+
 export function addAssetToTimeline(
   project: EditAhProject,
   asset: MediaAsset,

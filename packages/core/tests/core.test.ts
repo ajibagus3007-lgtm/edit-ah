@@ -10,8 +10,10 @@ import {
   MediaAsset,
   pushHistory,
   redoHistory,
+  removeAssetFromProject,
   rippleTrimToPlayhead,
   secondsToTicks,
+  setAssetTranscript,
   splitClipAtTick,
   TICKS_PER_SECOND,
   ticksPerFrame,
@@ -135,5 +137,57 @@ describe("@editah/core canonical engine", () => {
 
     hist = redoHistory(hist);
     expect(ticksToSeconds(computeTimelineDurationTicks(hist.present))).toBeCloseTo(3.0, 2);
+  });
+
+  it("removes an imported asset, deletes its clips and transcript, and compacts magnetic main track", () => {
+    const base = createDefaultProject("Test Delete Asset");
+    const added1 = addAssetToTimeline(base, makeSampleVideoAsset("v1", 4));
+    const added2 = addAssetToTimeline(added1.project, makeSampleVideoAsset("v2", 3));
+    const withTranscript = setAssetTranscript(added2.project, {
+      assetId: "v1",
+      provider: "vad-sample",
+      language: "id",
+      updatedAt: new Date().toISOString(),
+      segments: [
+        {
+          id: "s1",
+          startTicks: 0,
+          endTicks: secondsToTicks(1),
+          energyScore: 0.9,
+          kind: "speech",
+        },
+      ],
+      words: [
+        {
+          id: "w1",
+          text: "Halo",
+          startTicks: 0,
+          endTicks: secondsToTicks(0.5),
+          confidence: 0.99,
+          status: "keep",
+          segmentId: "s1",
+        },
+      ],
+    });
+
+    const removed = removeAssetFromProject(withTranscript, "v1");
+    expect(removed.removedClipCount).toBe(2); // linked V1 + A1
+    expect(removed.project.assets.v1).toBeUndefined();
+    expect(removed.project.transcripts.v1).toBeUndefined();
+    expect(removed.project.assets.v2).toBeDefined();
+
+    const mainClips = removed.project.tracks.find((t) => t.role === "main")!.clips;
+    const dialClips = removed.project.tracks.find((t) => t.role === "dialogue")!.clips;
+    expect(mainClips).toHaveLength(1);
+    expect(mainClips[0].assetId).toBe("v2");
+    expect(mainClips[0].timelineStartTicks).toBe(0);
+    expect(dialClips).toHaveLength(1);
+    expect(dialClips[0].assetId).toBe("v2");
+    expect(validateProject(removed.project).valid).toBe(true);
+
+    // Deleting a non-existent asset is a safe no-op
+    const noop = removeAssetFromProject(removed.project, "missing-id");
+    expect(noop.removedClipCount).toBe(0);
+    expect(noop.project).toBe(removed.project);
   });
 });

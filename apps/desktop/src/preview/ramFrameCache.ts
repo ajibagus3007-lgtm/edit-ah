@@ -198,6 +198,18 @@ class RamFrameCache {
     };
   }
 
+  evictAsset(assetId: string): void {
+    for (const [key, entry] of this.entries.entries()) {
+      if (entry.assetId === assetId) {
+        this.entries.delete(key);
+        this.usedBytes = Math.max(0, this.usedBytes - entry.byteSize);
+        releaseSource(entry.source);
+      }
+    }
+    this.lastValidByAsset.delete(assetId);
+    this.lastCaptureMsByAsset.delete(assetId);
+  }
+
   clearAll(): void {
     for (const entry of this.entries.values()) {
       releaseSource(entry.source);

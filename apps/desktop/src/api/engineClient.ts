@@ -100,6 +100,24 @@ export async function fetchWaveform(assetId: string): Promise<number[]> {
   return data.peaks ?? [];
 }
 
+export async function deleteMediaAsset(
+  assetId: string
+): Promise<{ ok: boolean; assetId: string; deletedFromDisk: boolean; removedClipCount: number }> {
+  const res = await fetch(`/api/media/${encodeURIComponent(assetId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal menghapus file media dari penyimpanan lokal.");
+  }
+  return (await res.json()) as {
+    ok: boolean;
+    assetId: string;
+    deletedFromDisk: boolean;
+    removedClipCount: number;
+  };
+}
+
 export async function clearProxyCache(): Promise<DiskStatus> {
   const res = await fetch("/api/cache/clear", { method: "POST" });
   if (!res.ok) throw new Error("Gagal membersihkan cache proxy.");

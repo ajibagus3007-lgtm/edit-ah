@@ -218,6 +218,15 @@ class VideoDeckPool {
     }
   }
 
+  disposeAsset(assetId: string): void {
+    for (const [key, deck] of [...this.decks.entries()]) {
+      if (deck.assetId === assetId) {
+        this.disposeDeck(key);
+      }
+    }
+    this.images.delete(assetId);
+  }
+
   disposeAll(): void {
     for (const key of [...this.decks.keys()]) {
       this.disposeDeck(key);

@@ -41,6 +41,7 @@ import {
   ProjectHistoryState,
   pushHistory,
   redoHistory,
+  removeAssetFromProject,
   removeClipAudioKeyframe,
   removeClipTransformKeyframe,
   removeGraphicOverlay,
@@ -76,6 +77,7 @@ import {
 import { create } from "zustand";
 import {
   clearProxyCache,
+  deleteMediaAsset,
   fetchHealth,
   fetchMediaBeats,
   fetchProject,
@@ -232,6 +234,7 @@ interface EditorState {
   updateSettings: (patch: Partial<EditAhProject["settings"]>) => void;
   importAsset: (asset: MediaAsset, peaks?: number[], autoAdd?: boolean) => void;
   addAssetOnTimeline: (assetId: string) => void;
+  removeAsset: (assetId: string) => Promise<void>;
   splitSelectedOrAtPlayhead: (clipId?: string, tick?: number) => void;
   trimClip: (clipId: string, edge: "start" | "end", tick: number, independentAudio?: boolean) => void;
   rippleTrim: (side: "left" | "right") => void;
@@ -561,6 +564,69 @@ export const useEditorStore = create<EditorState>((set, get) => {
         set({ selectedClipId: res.createdClipIds[0] });
       }
       set({ toast: { kind: "success", text: `"${asset.name}" ditambahkan ke timeline.` } });
+    },
+
+    removeAsset: async (assetId) => {
+      const state = get();
+      const cur = state.history.present;
+      const asset = cur.assets[assetId];
+      if (!asset) return;
+
+      const selectedClip = state.selectedClipId
+        ? cur.tracks.flatMap((t) => t.clips).find((c) => c.id === state.selectedClipId)
+        : null;
+      const assetUsedOnTimeline = cur.tracks.some((t) =>
+        t.clips.some((c) => c.assetId === assetId)
+      );
+      const { project: next, removedClipCount } = removeAssetFromProject(cur, assetId);
+
+      if (assetUsedOnTimeline && state.isPlaying) {
+        set({ isPlaying: false });
+      }
+
+      commitProject(next);
+
+      set((s) => {
+        const nextWaveforms = { ...s.waveforms };
+        delete nextWaveforms[assetId];
+        const nextProxyRevs = { ...s.proxyRevs };
+        delete nextProxyRevs[assetId];
+        const hasMusicClips =
+          next.tracks.find((t) => t.role === "music")?.clips.length ?? 0;
+        const shouldClearBeats = asset.kind === "audio" && hasMusicClips === 0;
+        return {
+          waveforms: nextWaveforms,
+          proxyRevs: nextProxyRevs,
+          ...(selectedClip?.assetId === assetId ? { selectedClipId: null } : {}),
+          ...(shouldClearBeats ? { musicBeatTicks: [], musicBpm: null } : {}),
+        };
+      });
+
+      ramFrameCache.evictAsset(assetId);
+      videoDeckPool.disposeAsset(assetId);
+
+      try {
+        await deleteMediaAsset(assetId);
+        set({
+          toast: {
+            kind: "success",
+            text:
+              removedClipCount > 0
+                ? `"${asset.name}" dihapus (${removedClipCount} klip di timeline ikut dihapus).`
+                : `"${asset.name}" dihapus dari proyek dan penyimpanan lokal.`,
+          },
+        });
+      } catch (err) {
+        set({
+          toast: {
+            kind: "error",
+            text:
+              err instanceof Error
+                ? `Media dihapus dari proyek, tetapi gagal menghapus file lokal: ${err.message}`
+                : "Media dihapus dari proyek, tetapi file lokal gagal dihapus.",
+          },
+        });
+      }
     },
 
     splitSelectedOrAtPlayhead: (clipId, tick) => {

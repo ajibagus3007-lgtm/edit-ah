@@ -22,6 +22,7 @@ import {
   normalizeProject,
   parseSrtToTranscript,
   relinkAssetInProject,
+  removeAssetFromProject,
   validateProject,
 } from "@editah/core";
 import type { HardwareProbeResult } from "@editah/core";
@@ -286,6 +287,18 @@ async function rehydrateMediaMap(): Promise<void> {
     }
   } catch {
     // Ignore empty media dir
+  }
+}
+
+async function safeUnlinkInside(baseDir: string, targetPath: string): Promise<boolean> {
+  const resolvedBase = path.resolve(baseDir) + path.sep;
+  const resolvedTarget = path.resolve(targetPath);
+  if (!resolvedTarget.startsWith(resolvedBase)) return false;
+  try {
+    await fs.unlink(resolvedTarget);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -900,6 +913,66 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           affectedClipCount: relinked.affectedClipCount,
           durationClamped: relinked.durationClamped,
           ...(durationWarning ? { durationWarning } : {}),
+        });
+        return;
+      }
+
+      if (method === "DELETE" && url.pathname.startsWith("/api/media/")) {
+        const rawAssetId = url.pathname.slice("/api/media/".length);
+        let assetId = "";
+        try {
+          assetId = decodeURIComponent(rawAssetId).trim();
+        } catch {
+          sendJson(res, 400, { error: "ID asset tidak valid." });
+          return;
+        }
+        if (!assetId || !/^[a-zA-Z0-9_-]+$/.test(assetId)) {
+          sendJson(res, 400, { error: "ID asset tidak valid." });
+          return;
+        }
+
+        let deletedFromDisk = false;
+        const entry = assetFileMap.get(assetId);
+        if (entry) {
+          if (await safeUnlinkInside(MEDIA_DIR, entry.originalPath)) {
+            deletedFromDisk = true;
+          }
+          if (entry.proxyPath) {
+            await safeUnlinkInside(PROXY_DIR, entry.proxyPath);
+          }
+          assetFileMap.delete(assetId);
+        }
+
+        // Sweep any matching original or proxy files even if server restarted or proxy was mid-build
+        try {
+          const mediaFiles = await fs.readdir(MEDIA_DIR);
+          for (const file of mediaFiles) {
+            if (file === assetId || file.startsWith(`${assetId}.`)) {
+              if (await safeUnlinkInside(MEDIA_DIR, path.join(MEDIA_DIR, file))) {
+                deletedFromDisk = true;
+              }
+            }
+          }
+        } catch {
+          // ignore empty dir
+        }
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.proxy.mp4`));
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.proxy.tmp.mp4`));
+
+        waveformCache.delete(assetId);
+        beatCache.delete(assetId);
+
+        const project = await loadProjectFromDisk();
+        const removed = removeAssetFromProject(project, assetId);
+        if (removed.project !== project) {
+          await saveProjectAtomic(removed.project);
+        }
+
+        sendJson(res, 200, {
+          ok: true,
+          assetId,
+          deletedFromDisk,
+          removedClipCount: removed.removedClipCount,
         });
         return;
       }

@@ -53,6 +53,7 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
   const importAsset = useEditorStore((s) => s.importAsset);
   const importAssetAtStart = useEditorStore((s) => s.importAssetAtStart);
   const addAssetOnTimeline = useEditorStore((s) => s.addAssetOnTimeline);
+  const removeAsset = useEditorStore((s) => s.removeAsset);
   const updateTrack = useEditorStore((s) => s.updateTrack);
   const updateSettings = useEditorStore((s) => s.updateSettings);
   const selectedAudioTrackId = useEditorStore((s) => s.selectedAudioTrackId);
@@ -421,6 +422,26 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
                 {assets.map((asset) => {
                   const status = mediaStatusMap[asset.id];
                   const isOffline = status ? !status.online : false;
+                  const usedClipCount = project.tracks.reduce(
+                    (sum, t) => sum + t.clips.filter((c) => c.assetId === asset.id).length,
+                    0
+                  );
+                  const handleDeleteAsset = async () => {
+                    const detail =
+                      usedClipCount > 0
+                        ? `${usedClipCount} klip terkait di timeline juga akan dihapus.`
+                        : "Media ini belum digunakan di timeline.";
+                    const ok = window.confirm(
+                      `Hapus "${asset.name}" dari proyek dan penyimpanan lokal?\n\n${detail}\nCatatan: file lokal yang sudah dihapus tidak dapat dikembalikan lewat Undo.`
+                    );
+                    if (!ok) return;
+                    setBusy(true);
+                    try {
+                      await removeAsset(asset.id);
+                    } finally {
+                      setBusy(false);
+                    }
+                  };
                   return (
                     <li
                       key={asset.id}
@@ -449,6 +470,7 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
                           {formatDurationShort(asset.durationTicks)}
                           {asset.width && asset.height ? ` | ${asset.width}x${asset.height}` : ""}
                           {asset.isVfr ? " | VFR" : ""}
+                          {usedClipCount > 0 ? ` | ${usedClipCount} klip` : ""}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
@@ -471,6 +493,21 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
                         >
                           <Link2 className="h-3 w-3" aria-hidden="true" />
                           {isOffline && <span>Relink</span>}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`delete-asset-btn-${asset.id}`}
+                          onClick={() => void handleDeleteAsset()}
+                          title={`Hapus ${asset.name}`}
+                          aria-label={`Hapus ${asset.name}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] hover:border-[var(--danger)] disabled:opacity-50"
+                          style={{
+                            borderColor: "var(--border)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
