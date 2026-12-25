@@ -10,6 +10,8 @@ import {
   ExportVerificationResult,
   generateAssFromBeats,
   getDimensionsForAspectRatio,
+  getSpectrumPresetById,
+  getStickerPresetById,
   GraphicOverlayItem,
   HardwareProbeResult,
   isTrackAudible,
@@ -50,7 +52,8 @@ function buildScalarKeyframeExpr(
   keyframes: TransformKeyframe[] | undefined,
   getter: (k: TransformKeyframe) => number,
   baseVal: number,
-  tStartSec: number
+  tStartSec: number,
+  timeVar: "t" | "T" = "t"
 ): string {
   if (!keyframes || keyframes.length === 0) {
     return baseVal.toFixed(4);
@@ -71,15 +74,22 @@ function buildScalarKeyframeExpr(
     const vA = getter(a);
     const vB = getter(b);
     const dv = vB - vA;
-    const p = `clip((t-${tA.toFixed(3)})/${dur.toFixed(3)},0,1)`;
-    const eased = b.easing === "ease-out" ? `(1-pow(1-${p},3))` : p;
+    const p = `clip((${timeVar}-${tA.toFixed(3)})/${dur.toFixed(3)},0,1)`;
+    const eased =
+      b.easing === "ease-in"
+        ? `pow(${p},3)`
+        : b.easing === "ease-out"
+          ? `(1-pow(1-${p},3))`
+          : b.easing === "ease-in-out"
+            ? `(0.5-0.5*cos(PI*${p}))`
+            : p;
     const segExpr =
       Math.abs(dv) < 0.0001
         ? `${vA.toFixed(4)}`
         : `(${vA.toFixed(4)}+${dv.toFixed(4)}*${eased})`;
-    expr = `if(lt(t,${tB.toFixed(3)}),${segExpr},${expr})`;
+    expr = `if(lt(${timeVar},${tB.toFixed(3)}),${segExpr},${expr})`;
   }
-  return `if(lt(t,${timeOf(sorted[0]).toFixed(3)}),${getter(sorted[0]).toFixed(4)},${expr})`;
+  return `if(lt(${timeVar},${timeOf(sorted[0]).toFixed(3)}),${getter(sorted[0]).toFixed(4)},${expr})`;
 }
 
 function buildMotionOffsetExprs(
@@ -119,64 +129,69 @@ function buildMotionOffsetExprs(
   }
 }
 
-function buildClipZoompanFilter(
+function buildEffectiveScaleExpr(
   clip: TimelineClip,
-  dims: { width: number; height: number },
-  fps: number,
-  tDurSec: number
-): string | null {
-  const totalFrames = Math.max(2, Math.round(tDurSec * fps));
+  tStartSec: number,
+  tDurSec: number,
+  beatPulseExpr?: string
+): { isAnimated: boolean; expr: string; staticScale: number } {
   const kfs = clip.transform.keyframes;
   const hasScaleKf = Boolean(
-    kfs && kfs.length >= 2 && kfs.some((k) => Math.abs(k.scale - kfs[0].scale) >= 0.01)
+    kfs && kfs.length >= 2 && kfs.some((k) => Math.abs(k.scale - kfs[0].scale) >= 0.005)
   );
+  const singleKfScale = kfs && kfs.length === 1 ? kfs[0].scale : clip.transform.scale;
+  const baseScale = Math.min(3, Math.max(0.25, singleKfScale));
+
   const m = clip.motion;
-  const hasZoomMotion = Boolean(
-    m &&
-      m.intensity > 0.01 &&
-      (m.presetId === "ken-burns-in" ||
-        m.presetId === "ken-burns-out" ||
-        m.presetId === "zoom-pulse")
-  );
-  if (!hasScaleKf && !hasZoomMotion) return null;
+  const kVal = m ? Math.min(1, Math.max(0, m.intensity)) : 0;
+  const dur = Math.max(0.05, tDurSec);
+  const p = `clip((t-${tStartSec.toFixed(3)})/${dur.toFixed(3)},0,1)`;
+  const ease = `(0.5-0.5*cos(PI*${p}))`;
 
-  let zExpr = "1";
-  if (hasZoomMotion && m) {
-    const k = Math.min(1, Math.max(0, m.intensity)).toFixed(3);
-    const p = `clip(on/${totalFrames},0,1)`;
-    const ease = `(0.5-0.5*cos(PI*${p}))`;
+  let motionExpr: string | null = null;
+  let staticMotionMult = 1;
+  if (m && kVal > 0.01) {
     if (m.presetId === "ken-burns-in") {
-      zExpr = `(1+0.14*${k}*${ease})`;
+      motionExpr = `(1+0.14*${kVal.toFixed(3)}*${ease})`;
     } else if (m.presetId === "ken-burns-out") {
-      zExpr = `(1+0.14*${k}*(1-${ease}))`;
+      motionExpr = `(1+0.14*${kVal.toFixed(3)}*(1-${ease}))`;
     } else if (m.presetId === "zoom-pulse") {
-      zExpr = `(1+0.10*${k}*sin(PI*${p}))`;
+      motionExpr = `(1+0.10*${kVal.toFixed(3)}*sin(PI*${p}))`;
+    } else if (m.presetId === "pan-left" || m.presetId === "pan-right") {
+      staticMotionMult = 1 + 0.1 * kVal;
     }
-  }
-  if (hasScaleKf && kfs) {
-    const baseScale = Math.max(0.25, clip.transform.scale);
-    const sorted = [...kfs].sort((a, b) => a.offsetTicks - b.offsetTicks);
-    const frameOf = (k: TransformKeyframe) => Math.round(ticksToSeconds(k.offsetTicks) * fps);
-    let kfZ = (sorted[sorted.length - 1].scale / baseScale).toFixed(4);
-    for (let i = sorted.length - 2; i >= 0; i--) {
-      const a = sorted[i];
-      const b = sorted[i + 1];
-      const fA = frameOf(a);
-      const fB = frameOf(b);
-      const df = Math.max(1, fB - fA);
-      const vA = a.scale / baseScale;
-      const vB = b.scale / baseScale;
-      const dv = vB - vA;
-      const pf = `clip((on-${fA})/${df},0,1)`;
-      const ef = b.easing === "ease-out" ? `(1-pow(1-${pf},3))` : pf;
-      const seg = Math.abs(dv) < 0.001 ? vA.toFixed(4) : `(${vA.toFixed(4)}+${dv.toFixed(4)}*${ef})`;
-      kfZ = `if(lt(on,${fB}),${seg},${kfZ})`;
-    }
-    kfZ = `if(lt(on,${frameOf(sorted[0])}),${(sorted[0].scale / baseScale).toFixed(4)},${kfZ})`;
-    zExpr = hasZoomMotion ? `(${zExpr}*${kfZ})` : kfZ;
   }
 
-  return `zoompan=z='max(1,${zExpr})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${dims.width}x${dims.height}:fps=${fps}`;
+  const beatZoomExpr =
+    clip.videoFx?.presetId === "beat-shockwave" &&
+    clip.videoFx.intensity > 0.01 &&
+    beatPulseExpr
+      ? `(1+${(0.06 * Math.min(1, clip.videoFx.intensity)).toFixed(4)}*(${beatPulseExpr}))`
+      : null;
+
+  const staticScale = Math.min(3, Math.max(0.25, baseScale * staticMotionMult));
+  const isAnimated = hasScaleKf || motionExpr !== null || beatZoomExpr !== null;
+
+  if (!isAnimated) {
+    return { isAnimated: false, expr: staticScale.toFixed(4), staticScale };
+  }
+
+  const baseExpr = hasScaleKf
+    ? `clip(${buildScalarKeyframeExpr(kfs, (k) => k.scale, baseScale, tStartSec, "t")},0.25,3.0)`
+    : staticScale.toFixed(4);
+  const factors: string[] = [hasScaleKf ? baseExpr : baseScale.toFixed(4)];
+  if (!hasScaleKf && motionExpr === null) {
+    factors[0] = staticScale.toFixed(4);
+  } else {
+    if (Math.abs(staticMotionMult - 1) >= 0.0005 && (hasScaleKf || motionExpr !== null)) {
+      factors.push(staticMotionMult.toFixed(4));
+    }
+    if (motionExpr) factors.push(motionExpr);
+  }
+  if (beatZoomExpr) factors.push(beatZoomExpr);
+  const expr = factors.length === 1 ? factors[0] : `(${factors.join("*")})`;
+
+  return { isAnimated: true, expr, staticScale };
 }
 
 function buildOverlayAxisExpr(
@@ -207,27 +222,136 @@ function buildOverlayAxisExpr(
 }
 
 function hasAnimatedTransformForRun(clip: TimelineClip): boolean {
+  const segDurSec = ticksToSeconds(clip.durationTicks);
+  const scaleInfo = buildEffectiveScaleExpr(clip, 0, segDurSec);
   const m = clip.motion;
   const hasMotionOffset = Boolean(
     m &&
       m.intensity > 0.01 &&
       (m.presetId === "pan-left" || m.presetId === "pan-right" || m.presetId === "slide-up-reveal")
   );
+  const hasBeatZoom = Boolean(
+    clip.videoFx?.presetId === "beat-shockwave" && clip.videoFx.intensity > 0.01
+  );
   return (
     Math.abs(clip.transform.x) >= 0.001 ||
     Math.abs(clip.transform.y) >= 0.001 ||
+    scaleInfo.isAnimated ||
+    hasBeatZoom ||
+    Math.abs(scaleInfo.staticScale - 1) >= 0.001 ||
     Boolean(clip.transform.keyframes && clip.transform.keyframes.length > 0) ||
     hasMotionOffset
   );
 }
 
-function buildGraphicOverlayFilters(
-  overlays: GraphicOverlayItem[] | undefined,
-  dims: { width: number; height: number },
-  totalSec: number
-): { filters: string[]; count: number } {
-  if (!overlays || overlays.length === 0) return { filters: [], count: 0 };
-  const filters: string[] = [];
+function buildOverlayMotionExprs(
+  ov: GraphicOverlayItem,
+  startSec: number,
+  endSec: number,
+  dims: { width: number; height: number }
+): { dxExpr: string; dyExpr: string; hasMotion: boolean } {
+  const dur = Math.max(0.1, endSec - startSec);
+  const animDur = Math.min(dur * 0.45, Math.max(0.15, Math.min(1.5, ov.animDurationSec ?? 0.45)));
+  const pIn = `clip((t-${startSec.toFixed(3)})/${animDur.toFixed(3)},0,1)`;
+  const easeIn = `(1-pow(1-${pIn},3))`;
+  const dxTerms: string[] = [];
+  const dyTerms: string[] = [];
+  const inMode = ov.inAnimation ?? "none";
+  const outMode = ov.outAnimation ?? "none";
+  const loopMode = ov.loopAnimation ?? "static";
+
+  if (inMode === "slide-left") dxTerms.push(`(${Math.round(dims.width * 0.35)}*(1-${easeIn}))`);
+  else if (inMode === "slide-right") dxTerms.push(`(-${Math.round(dims.width * 0.35)}*(1-${easeIn}))`);
+  else if (inMode === "slide-up") dyTerms.push(`(${Math.round(dims.height * 0.25)}*(1-${easeIn}))`);
+  else if (inMode === "slide-down") dyTerms.push(`(-${Math.round(dims.height * 0.25)}*(1-${easeIn}))`);
+  else if (inMode === "heavy-drop") dyTerms.push(`(-${Math.round(dims.height * 0.35)}*pow(1-${pIn},2))`);
+
+  const pOut = `clip((${endSec.toFixed(3)}-t)/${animDur.toFixed(3)},0,1)`;
+  const easeOut = `(1-pow(1-${pOut},3))`;
+  if (outMode === "slide-left") dxTerms.push(`(${Math.round(dims.width * 0.35)}*(1-${easeOut}))`);
+  else if (outMode === "slide-right") dxTerms.push(`(-${Math.round(dims.width * 0.35)}*(1-${easeOut}))`);
+  else if (outMode === "slide-up") dyTerms.push(`(${Math.round(dims.height * 0.25)}*(1-${easeOut}))`);
+  else if (outMode === "slide-down") dyTerms.push(`(-${Math.round(dims.height * 0.25)}*(1-${easeOut}))`);
+  else if (outMode === "heavy-drop") dyTerms.push(`(-${Math.round(dims.height * 0.35)}*pow(1-${pOut},2))`);
+
+  const localT = `max(0,t-${startSec.toFixed(3)})`;
+  if (loopMode === "float") dyTerms.push(`(sin(${localT}*4.4)*${Math.round(dims.height * 0.022)})`);
+  else if (loopMode === "wave") {
+    dxTerms.push(`(sin(${localT}*6.28)*${Math.round(dims.width * 0.02)})`);
+    dyTerms.push(`(cos(${localT}*6.28)*${Math.round(dims.height * 0.012)})`);
+  } else if (loopMode === "shake") {
+    dxTerms.push(`(sin(${localT}*28)*${Math.round(dims.width * 0.01)})`);
+    dyTerms.push(`(cos(${localT}*24)*${Math.round(dims.height * 0.006)})`);
+  }
+
+  return {
+    dxExpr: dxTerms.length > 0 ? dxTerms.join("+") : "0",
+    dyExpr: dyTerms.length > 0 ? dyTerms.join("+") : "0",
+    hasMotion: dxTerms.length > 0 || dyTerms.length > 0,
+  };
+}
+
+function buildOverlayAlphaExpr(
+  ov: GraphicOverlayItem,
+  startSec: number,
+  endSec: number
+): string | null {
+  const dur = Math.max(0.1, endSec - startSec);
+  const animDur = Math.min(dur * 0.45, Math.max(0.15, Math.min(1.5, ov.animDurationSec ?? 0.45)));
+  const factors: string[] = [Math.min(1, Math.max(0.05, ov.opacity ?? 1)).toFixed(3)];
+  const inMode = ov.inAnimation ?? "none";
+  const outMode = ov.outAnimation ?? "none";
+  const loopMode = ov.loopAnimation ?? "static";
+
+  if (inMode !== "none" && inMode !== "typewriter" && inMode !== "wipe-linear") {
+    factors.push(`clip((t-${startSec.toFixed(3)})/${animDur.toFixed(3)},0,1)`);
+  }
+  if (outMode !== "none" && outMode !== "typewriter" && outMode !== "wipe-linear") {
+    factors.push(`clip((${endSec.toFixed(3)}-t)/${animDur.toFixed(3)},0,1)`);
+  }
+  if (loopMode === "shimmer") {
+    factors.push(`(0.8+0.2*(0.5+0.5*sin((t-${startSec.toFixed(3)})*12.56)))`);
+  } else if (loopMode === "flicker") {
+    factors.push(`if(gt(sin((t-${startSec.toFixed(3)})*17),-0.65),1,0.45)`);
+  }
+  if (factors.length === 1) return null;
+  return factors.join("*");
+}
+
+function buildDrawtextStyleArgs(ov: GraphicOverlayItem, fontPx: number, textColorHex: string): string[] {
+  const args: string[] = [
+    `fontsize=${fontPx}`,
+    `fontcolor=${hexToFfmpegColor(textColorHex, Math.min(1, Math.max(0.05, ov.opacity ?? 1)))}`,
+  ];
+  const outlineW = Math.round(Math.min(8, Math.max(0, ov.outlineWidth ?? 0)));
+  if (outlineW > 0) {
+    args.push(`borderw=${outlineW}`);
+    args.push(`bordercolor=${hexToFfmpegColor(ov.outlineColor || "#000000", 0.95)}`);
+  }
+  const shadowB = Math.round(Math.min(24, Math.max(0, ov.shadowBlur ?? 0)));
+  if (shadowB > 0) {
+    const offset = Math.max(1, Math.min(8, Math.round(shadowB / 3)));
+    args.push(`shadowcolor=${hexToFfmpegColor(ov.shadowColor || "#000000", 0.72)}`);
+    args.push(`shadowx=${offset}`);
+    args.push(`shadowy=${offset}`);
+  }
+  return args;
+}
+
+function emitGraphicOverlayPass(params: {
+  overlays: GraphicOverlayItem[] | undefined;
+  dims: { width: number; height: number };
+  fps: number;
+  totalSec: number;
+  filterParts: string[];
+  currentVideoLabel: string;
+  vLayerIdx: number;
+  registerStickerInput: (assetId: string) => number | null;
+}): { currentVideoLabel: string; vLayerIdx: number; count: number } {
+  const { overlays, dims, fps, totalSec, filterParts, registerStickerInput } = params;
+  let { currentVideoLabel, vLayerIdx } = params;
+  if (!overlays || overlays.length === 0) return { currentVideoLabel, vLayerIdx, count: 0 };
+
   const fontArg = getDefaultBoldFontArg();
   let count = 0;
 
@@ -235,50 +359,141 @@ function buildGraphicOverlayFilters(
     const startSec = Math.max(0, ticksToSeconds(ov.startTicks));
     const endSec = Math.min(totalSec, startSec + Math.max(0.1, ticksToSeconds(ov.durationTicks)));
     if (endSec <= startSec) continue;
-
+    const ovDur = Math.max(0.1, endSec - startSec);
     const enable = `between(t,${startSec.toFixed(3)},${endSec.toFixed(3)})`;
-    const scaleFactor = dims.width / 1080;
-    const fontPx = Math.max(16, Math.round(ov.fontSizePx * scaleFactor));
-    const boxW = Math.max(80, Math.round((ov.widthPct / 100) * dims.width));
-    const padY = Math.round(fontPx * 0.45);
-    const boxH = Math.max(36, fontPx + padY * 2);
     const cx = Math.round(dims.width * (0.5 + ov.x * 0.5));
     const cy = Math.round(dims.height * (0.5 + ov.y * 0.5));
+    const motion = buildOverlayMotionExprs(ov, startSec, endSec, dims);
+    const baseRot = ov.rotationDeg ?? 0;
+    const hasRot = Math.abs(baseRot) >= 0.5 || ov.loopAnimation === "swing";
+    const rotRadExpr =
+      ov.loopAnimation === "swing"
+        ? `(${baseRot.toFixed(2)}+6*sin(max(0,t-${startSec.toFixed(3)})*6.91))*PI/180`
+        : `(${baseRot.toFixed(2)})*PI/180`;
+
+    // 1. Uploaded image / PNG / WebP / animated GIF sticker
+    if (ov.kind === "sticker" && ov.stickerAssetId) {
+      const inIdx = registerStickerInput(ov.stickerAssetId);
+      if (inIdx === null) continue;
+      const targetW = Math.max(24, Math.round(((ov.widthPct / 100) * dims.width) / 2) * 2);
+      const chain: string[] = [
+        `trim=duration=${ovDur.toFixed(3)}`,
+        `setpts=PTS-STARTPTS+${startSec.toFixed(3)}/TB`,
+        `fps=${fps}`,
+        "format=rgba",
+        `scale=${targetW}:-2`,
+      ];
+      if (hasRot) {
+        chain.push(`rotate=a='${rotRadExpr}':c=black@0:ow=iw:oh=ih`);
+      }
+      if ((ov.opacity ?? 1) < 0.999) {
+        chain.push(`colorchannelmixer=aa=${Math.min(1, Math.max(0.05, ov.opacity)).toFixed(3)}`);
+      }
+      const stkLbl = `vstk${vLayerIdx}`;
+      const nextOut = `vovlc${vLayerIdx}`;
+      filterParts.push(`[${inIdx}:v]${chain.join(",")}[${stkLbl}]`);
+      filterParts.push(
+        `[${currentVideoLabel}][${stkLbl}]overlay=x='${cx}-w/2+(${motion.dxExpr})':y='${cy}-h/2+(${motion.dyExpr})':eval=frame:shortest=0:eof_action=pass:enable='${enable}'[${nextOut}]`
+      );
+      currentVideoLabel = nextOut;
+      vLayerIdx += 1;
+      count += 1;
+      continue;
+    }
+
+    // 2. Text, shape, or built-in preset sticker
+    const preset = ov.stickerPresetId ? getStickerPresetById(ov.stickerPresetId) : undefined;
+    const text = (ov.text || preset?.defaultText || "").trim();
+    const textColor = ov.color || preset?.textColor || "#FFFDF9";
+    const bgHex =
+      ov.bgColor === "transparent"
+        ? "transparent"
+        : ov.bgColor || preset?.bgColor || "#111318";
+    const scaleFactor = dims.width / 1080;
+    const fontPx = Math.max(16, Math.round(ov.fontSizePx * scaleFactor));
+    const boxW = Math.max(48, Math.round(((ov.widthPct / 100) * dims.width) / 2) * 2);
+    const padY = Math.round(fontPx * 0.45);
+    const boxH = Math.max(36, Math.round((fontPx + padY * 2) / 2) * 2);
     const boxX = Math.max(0, Math.min(dims.width - boxW, Math.round(cx - boxW / 2)));
     const boxY = Math.max(0, Math.min(dims.height - boxH, Math.round(cy - boxH / 2)));
+    const alphaExpr = buildOverlayAlphaExpr(ov, startSec, endSec);
+    const dtStyle = buildDrawtextStyleArgs(ov, fontPx, textColor);
 
-    if (ov.kind === "shape" || ov.bgColor) {
-      const bgAlpha = ov.kind === "shape" ? ov.opacity : ov.opacity * 0.85;
-      filters.push(
-        `drawbox=x=${boxX}:y=${boxY}:w=${boxW}:h=${boxH}:color=${hexToFfmpegColor(ov.bgColor || "#111318", bgAlpha)}:t=fill:enable='${enable}'`
-      );
+    if (!motion.hasMotion && !hasRot) {
+      const staticFilters: string[] = [];
+      if (bgHex !== "transparent" && (ov.kind === "shape" || ov.kind === "sticker" || ov.bgColor)) {
+        const bgAlpha = ov.kind === "shape" || ov.kind === "sticker" ? ov.opacity : ov.opacity * 0.85;
+        staticFilters.push(
+          `drawbox=x=${boxX}:y=${boxY}:w=${boxW}:h=${boxH}:color=${hexToFfmpegColor(bgHex, bgAlpha)}:t=fill:enable='${enable}'`
+        );
+      }
+      if (text.length > 0) {
+        const extraAlpha = alphaExpr ? `:alpha='${alphaExpr}'` : "";
+        staticFilters.push(
+          `drawtext=${fontArg}text='${escapeDrawtext(text)}':${dtStyle.join(":")}:x=${boxX}+(${boxW}-text_w)/2:y=${boxY}+(${boxH}-text_h)/2${extraAlpha}:enable='${enable}'`
+        );
+      }
+      if (staticFilters.length > 0) {
+        const nextOut = `vovlc${vLayerIdx}`;
+        filterParts.push(`[${currentVideoLabel}]${staticFilters.join(",")}[${nextOut}]`);
+        currentVideoLabel = nextOut;
+        vLayerIdx += 1;
+        count += 1;
+      }
+      continue;
     }
 
-    const text = ov.text.trim();
+    // Animated RGBA card for motion/rotation overlays (100% FFmpeg 9.1 safe)
+    const cardBg =
+      bgHex === "transparent"
+        ? "black@0"
+        : hexToFfmpegColor(bgHex, ov.kind === "shape" || ov.kind === "sticker" ? ov.opacity : ov.opacity * 0.85);
+    const cardChain: string[] = ["format=rgba"];
     if (text.length > 0) {
-      filters.push(
-        `drawtext=${fontArg}text='${escapeDrawtext(text)}':fontsize=${fontPx}:fontcolor=${hexToFfmpegColor(ov.color || "#FFFDF9", ov.opacity)}:x=${boxX}+(${boxW}-text_w)/2:y=${boxY}+(${boxH}-text_h)/2:enable='${enable}'`
+      const localAlpha =
+        alphaExpr ? `:alpha='${alphaExpr.replace(/\bt\b/g, `(t+${startSec.toFixed(3)})`)}'` : "";
+      cardChain.push(
+        `drawtext=${fontArg}text='${escapeDrawtext(text)}':${dtStyle.join(":")}:x=(w-text_w)/2:y=(h-text_h)/2${localAlpha}`
       );
     }
+    if (hasRot) {
+      cardChain.push(`rotate=a='${rotRadExpr.replace(/\bt\b/g, `(t+${startSec.toFixed(3)})`)}':c=black@0:ow=iw:oh=ih`);
+    }
+    cardChain.push(`setpts=PTS+${startSec.toFixed(3)}/TB`);
+
+    const cardLbl = `vovcard${vLayerIdx}`;
+    const nextOut = `vovlc${vLayerIdx}`;
+    filterParts.push(
+      `color=c=${cardBg}:s=${boxW}x${boxH}:r=${fps}:d=${ovDur.toFixed(3)},${cardChain.join(",")}[${cardLbl}]`
+    );
+    filterParts.push(
+      `[${currentVideoLabel}][${cardLbl}]overlay=x='${cx}-w/2+(${motion.dxExpr})':y='${cy}-h/2+(${motion.dyExpr})':eval=frame:shortest=0:eof_action=pass:enable='${enable}'[${nextOut}]`
+    );
+    currentVideoLabel = nextOut;
+    vLayerIdx += 1;
     count += 1;
   }
 
-  return { filters, count };
+  return { currentVideoLabel, vLayerIdx, count };
 }
 import { checkExportDiskBudget } from "./disk-guard.js";
 import {
   buildClipKeyframeVolumeFilter,
+  buildMasterGraphicEqFilters,
   buildSidechainDuckFilter,
   buildTrackAudioRackFilters,
   buildTrackPanFilter,
 } from "./audio-filtergraph.js";
 import { measureAudioLoudness } from "./loudness-analyzer.js";
+import { renderPolygonMaskPng } from "./mask-rasterizer.js";
 import { probeMediaFile } from "./media-probe.js";
+import { renderParticleLoopMov } from "./particle-rasterizer.js";
 import {
+  buildBeatPulseFfmpegExpr,
   buildClipColorAndFxFilters,
-  computeEffectiveClipScale,
   hasClipCreativeTreatment,
 } from "./video-filtergraph.js";
+import { detectAudioBeats } from "./waveform.js";
 
 function buildAtempoChain(speed: number): string[] {
   const safe = Math.min(4, Math.max(0.25, speed));
@@ -317,6 +532,9 @@ export interface ExportBuildContext {
   assSubtitlePath?: string;
   fontsDir?: string;
   lutsDir?: string;
+  particleMovPaths?: Record<string, string>;
+  clipMaskPaths?: Record<string, string>;
+  beatTimesSec?: number[];
 }
 
 export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
@@ -329,7 +547,11 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
   overlaysRenderedCount: number;
 } {
   const { project, request, assetPaths, outputPath, encoder } = ctx;
-  const dims = getDimensionsForAspectRatio(project.settings.aspectRatio, request.resolution);
+  const format = request.format ?? "mp4";
+  const isAudioOnly = format === "mp3";
+  const dims = isAudioOnly
+    ? { width: 0, height: 0 }
+    : getDimensionsForAspectRatio(project.settings.aspectRatio, request.resolution);
   const fps = request.fps;
   const totalSec = Math.max(0.2, ticksToSeconds(computeTimelineDurationTicks(project)));
 
@@ -341,8 +563,13 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
     const p = assetPaths[assetId];
     if (!p) return null;
     const asset = project.assets[assetId];
+    const ext = path.extname(p).toLowerCase();
     if (asset?.kind === "image") {
-      inputs.push("-loop", "1", "-t", totalSec.toFixed(3), "-i", p);
+      if (ext === ".gif") {
+        inputs.push("-ignore_loop", "0", "-t", totalSec.toFixed(3), "-i", p);
+      } else {
+        inputs.push("-loop", "1", "-t", totalSec.toFixed(3), "-i", p);
+      }
       const realIdx = inputs.filter((tok) => tok === "-i").length - 1;
       assetInputIndex.set(assetId, realIdx);
       return realIdx;
@@ -351,6 +578,18 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
     inputs.push("-i", p);
     assetInputIndex.set(assetId, realIdx);
     return realIdx;
+  };
+
+  const registerStickerInput = (assetId: string): number | null => {
+    const p = assetPaths[assetId];
+    if (!p) return null;
+    const ext = path.extname(p).toLowerCase();
+    if (ext === ".gif") {
+      inputs.push("-ignore_loop", "0", "-t", totalSec.toFixed(3), "-i", p);
+    } else {
+      inputs.push("-loop", "1", "-t", totalSec.toFixed(3), "-i", p);
+    }
+    return inputs.filter((tok) => tok === "-i").length - 1;
   };
 
   // Video layers bottom-to-top (main first, overlay on top)
@@ -363,96 +602,173 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
   );
 
   const filterParts: string[] = [];
-  const baseCanvasLabel = "vbase0";
-  filterParts.push(
-    `color=c=black:s=${dims.width}x${dims.height}:r=${fps}:d=${totalSec.toFixed(3)},format=rgba[${baseCanvasLabel}]`
-  );
-
-  let currentVideoLabel = baseCanvasLabel;
+  let currentVideoLabel = "vbase0";
   let vLayerIdx = 0;
   let transitionsAppliedCount = 0;
   let fxClipsCount = 0;
+  let overlayPassCount = 0;
 
-  const buildClipVisualChain = (
+  if (!isAudioOnly) {
+    const baseCanvasLabel = "vbase0";
+    const bgMode = project.settings.canvasBgMode ?? "black";
+    const bgHex =
+      bgMode === "color" && project.settings.canvasBgColor
+        ? hexToFfmpegColor(project.settings.canvasBgColor, 1)
+        : "black";
+    filterParts.push(
+      `color=c=${bgHex}:s=${dims.width}x${dims.height}:r=${fps}:d=${totalSec.toFixed(3)},format=rgba[${baseCanvasLabel}]`
+    );
+    currentVideoLabel = baseCanvasLabel;
+
+    const emitClipVisualFilters = (
+    inIdx: number,
     clip: TimelineClip,
     isImage: boolean,
-    localPts: boolean
-  ): string[] => {
+    localPts: boolean,
+    outLabel: string,
+    prefix: string
+  ): void => {
     const tStart = ticksToSeconds(clip.timelineStartTicks);
     const tDur = ticksToSeconds(clip.durationTicks);
     const srcIn = ticksToSeconds(clip.sourceInTicks);
     const srcOut = ticksToSeconds(clip.sourceOutTicks);
-    const effScale = computeEffectiveClipScale(clip);
-    const scaleW = Math.max(2, Math.round((dims.width * effScale) / 2) * 2);
-    const scaleH = Math.max(2, Math.round((dims.height * effScale) / 2) * 2);
+    const localStart = localPts ? 0 : tStart;
 
-    const chain: string[] = [];
+    const preChain: string[] = [];
     if (isImage) {
-      chain.push(
+      preChain.push(
         `trim=duration=${tDur.toFixed(3)}`,
         localPts ? "setpts=PTS-STARTPTS" : `setpts=PTS-STARTPTS+${tStart.toFixed(3)}/TB`
       );
     } else {
-      chain.push(
+      preChain.push(
         `trim=start=${srcIn.toFixed(3)}:end=${srcOut.toFixed(3)}`,
         localPts
           ? `setpts=(PTS-STARTPTS)/${clip.speed.toFixed(3)}`
           : `setpts=(PTS-STARTPTS)/${clip.speed.toFixed(3)}+${tStart.toFixed(3)}/TB`
       );
     }
-    chain.push(
-      `fps=${fps}`,
-      `scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease`
-    );
-    if (effScale > 1.001) {
-      const padW = Math.max(scaleW, dims.width);
-      const padH = Math.max(scaleH, dims.height);
-      chain.push(
-        `pad=${padW}:${padH}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
-        `crop=${dims.width}:${dims.height}:(iw-ow)/2:(ih-oh)/2`,
-        "setsar=1"
-      );
-    } else {
-      chain.push(
-        `pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
-        "setsar=1"
-      );
-    }
-    chain.push(...buildClipColorAndFxFilters(clip, ctx.lutsDir));
-    const zpFilter = buildClipZoompanFilter(clip, dims, fps, tDur);
-    if (zpFilter) {
-      chain.push(zpFilter);
-      // zoompan resets frame timestamps to 0; restore timeline offset for non-local clips
-      if (!localPts && tStart > 0.0001) {
-        chain.push(`setpts=PTS+${tStart.toFixed(3)}/TB`);
-      }
-    }
-    chain.push("format=rgba");
+    preChain.push(`fps=${fps}`);
 
+    // Verified FFmpeg 9.1 order: fitMode -> flip -> color/fx/chromaKey -> rgba -> [polygonMask alphamerge] -> rotate -> opacity(T) -> scale(eval=frame)
+    const preMaskChain: string[] = [];
+    if (clip.transform.flipH) preMaskChain.push("hflip");
+    if (clip.transform.flipV) preMaskChain.push("vflip");
+
+    const beatCtx = {
+      beatTimesSec: ctx.beatTimesSec ?? (project.settings.beatTicks ?? []).map(ticksToSeconds),
+      clipStartSec: tStart,
+      clipEndSec: tStart + tDur,
+      timeOffsetSec: localPts ? tStart : 0,
+    };
+    const beatPulseExpr =
+      clip.videoFx?.presetId === "beat-shockwave" && clip.videoFx.intensity > 0.01
+        ? buildBeatPulseFfmpegExpr(
+            beatCtx.beatTimesSec,
+            beatCtx.clipStartSec,
+            beatCtx.clipEndSec,
+            beatCtx.timeOffsetSec
+          )
+        : undefined;
+
+    preMaskChain.push(...buildClipColorAndFxFilters(clip, ctx.lutsDir, beatCtx));
+    preMaskChain.push("format=rgba");
+
+    const afterMaskChain: string[] = [];
     const kfs = clip.transform.keyframes;
     const hasRotKf = Boolean(
       kfs && kfs.length >= 2 && kfs.some((k) => Math.abs(k.rotation - kfs[0].rotation) >= 0.1)
     );
-    const hasStaticRot = Math.abs(clip.transform.rotation) >= 0.05;
+    const staticRot = kfs && kfs.length === 1 ? kfs[0].rotation : clip.transform.rotation;
+    const hasStaticRot = Math.abs(staticRot) >= 0.05;
     if (hasRotKf || hasStaticRot) {
-      const rotLocalStart = localPts ? 0 : tStart;
       const degExpr = hasRotKf
-        ? buildScalarKeyframeExpr(kfs, (k) => k.rotation, clip.transform.rotation, rotLocalStart)
-        : clip.transform.rotation.toFixed(2);
-      chain.push(`rotate=a='(${degExpr})*PI/180':c=black@0:ow=iw:oh=ih`);
+        ? buildScalarKeyframeExpr(kfs, (k) => k.rotation, clip.transform.rotation, localStart, "t")
+        : staticRot.toFixed(2);
+      afterMaskChain.push(`rotate=a='(${degExpr})*PI/180':c=black@0:ow=iw:oh=ih`);
     }
 
     const hasOpacityKf = Boolean(
       kfs && kfs.length >= 2 && kfs.some((k) => Math.abs(k.opacity - kfs[0].opacity) >= 0.01)
     );
+    const staticOpacity = kfs && kfs.length === 1 ? kfs[0].opacity : clip.transform.opacity;
     if (hasOpacityKf) {
-      const opLocalStart = localPts ? 0 : tStart;
-      const opExpr = buildScalarKeyframeExpr(kfs, (k) => k.opacity, clip.transform.opacity, opLocalStart);
-      chain.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip(${opExpr},0,1)'`);
-    } else if (clip.transform.opacity < 0.999) {
-      chain.push(`colorchannelmixer=aa=${clip.transform.opacity.toFixed(3)}`);
+      // geq requires uppercase 'T' for timestamp and constant frame dimensions (runs before dynamic scale)
+      const opExprT = buildScalarKeyframeExpr(kfs, (k) => k.opacity, clip.transform.opacity, localStart, "T");
+      afterMaskChain.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip(${opExprT},0,1)'`);
+    } else if (staticOpacity < 0.999) {
+      afterMaskChain.push(`colorchannelmixer=aa=${staticOpacity.toFixed(3)}`);
     }
-    return chain;
+
+    const scaleInfo = buildEffectiveScaleExpr(clip, localStart, tDur, beatPulseExpr);
+    if (scaleInfo.isAnimated) {
+      afterMaskChain.push(
+        `scale=w='max(16,trunc(iw*(${scaleInfo.expr})/2)*2)':h='max(16,trunc(ih*(${scaleInfo.expr})/2)*2)':eval=frame`
+      );
+    } else if (Math.abs(scaleInfo.staticScale - 1) >= 0.001) {
+      const sw = Math.max(16, Math.round((dims.width * scaleInfo.staticScale) / 2) * 2);
+      const sh = Math.max(16, Math.round((dims.height * scaleInfo.staticScale) / 2) * 2);
+      afterMaskChain.push(`scale=${sw}:${sh}`);
+    }
+
+    const maskPath =
+      clip.polygonMask?.enabled && clip.polygonMask.points.length >= 3
+        ? ctx.clipMaskPaths?.[clip.id]
+        : undefined;
+
+    const finalizeWithOptionalMask = (srcPipe: string): void => {
+      if (!maskPath) {
+        const all = afterMaskChain.length > 0 ? `${preMaskChain.join(",")},${afterMaskChain.join(",")}` : preMaskChain.join(",");
+        filterParts.push(`${srcPipe}${all}[${outLabel}]`);
+        return;
+      }
+      const maskInIdx = inputs.filter((tok) => tok === "-i").length;
+      inputs.push("-loop", "1", "-t", totalSec.toFixed(3), "-i", maskPath);
+      const rgbaLbl = `${prefix}mrgba`;
+      const maskLbl = `${prefix}mask`;
+      filterParts.push(`${srcPipe}${preMaskChain.join(",")}[${rgbaLbl}]`);
+      filterParts.push(
+        `[${maskInIdx}:v]fps=${fps},scale=${dims.width}:${dims.height},format=gray[${maskLbl}]`
+      );
+      const tail = afterMaskChain.length > 0 ? `,${afterMaskChain.join(",")}` : "";
+      filterParts.push(`[${rgbaLbl}][${maskLbl}]alphamerge${tail}[${outLabel}]`);
+    };
+
+    const rawFitMode = clip.transform.fitMode ?? "contain";
+    const fitMode =
+      rawFitMode === "contain" && project.settings.canvasBgMode === "blur"
+        ? "blur-bg"
+        : rawFitMode;
+    if (fitMode === "blur-bg") {
+      const bgRaw = `${prefix}bg`;
+      const fgRaw = `${prefix}fg`;
+      const bgBlur = `${prefix}bgb`;
+      const fgFit = `${prefix}fgf`;
+      filterParts.push(`[${inIdx}:v]${preChain.join(",")},split[${bgRaw}][${fgRaw}]`);
+      filterParts.push(
+        `[${bgRaw}]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase,crop=${dims.width}:${dims.height},gblur=sigma=18,setsar=1[${bgBlur}]`
+      );
+      filterParts.push(
+        `[${fgRaw}]scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease,setsar=1[${fgFit}]`
+      );
+      finalizeWithOptionalMask(`[${bgBlur}][${fgFit}]overlay=(W-w)/2:(H-h)/2,setsar=1,`);
+      return;
+    }
+
+    const fitFilters =
+      fitMode === "cover"
+        ? [
+            `scale=${dims.width}:${dims.height}:force_original_aspect_ratio=increase`,
+            `crop=${dims.width}:${dims.height}`,
+            "setsar=1",
+          ]
+        : [
+            `scale=${dims.width}:${dims.height}:force_original_aspect_ratio=decrease`,
+            `pad=${dims.width}:${dims.height}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
+            "setsar=1",
+          ];
+
+    finalizeWithOptionalMask(`[${inIdx}:v]${[...preChain, ...fitFilters].join(",")},`);
   };
 
   for (const track of videoTracks) {
@@ -494,11 +810,9 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
 
         const xExpr = buildOverlayAxisExpr(clip, "x", tStart, tDur);
         const yExpr = buildOverlayAxisExpr(clip, "y", tStart, tDur);
+        emitClipVisualFilters(inIdx, clip, asset.kind === "image", false, segLabel, `vp${vLayerIdx}`);
         filterParts.push(
-          `[${inIdx}:v]${buildClipVisualChain(clip, asset.kind === "image", false).join(",")}[${segLabel}]`
-        );
-        filterParts.push(
-          `[${currentVideoLabel}][${segLabel}]overlay=x='${xExpr}':y='${yExpr}':shortest=0:eof_action=pass:enable='between(t,${tStart.toFixed(3)},${tEnd.toFixed(3)})'[${nextOutLabel}]`
+          `[${currentVideoLabel}][${segLabel}]overlay=x='${xExpr}':y='${yExpr}':eval=frame:shortest=0:eof_action=pass:enable='between(t,${tStart.toFixed(3)},${tEnd.toFixed(3)})'[${nextOutLabel}]`
         );
         currentVideoLabel = nextOutLabel;
         vLayerIdx += 1;
@@ -518,9 +832,7 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
 
         const rawSegLabel = `vrunseg${vLayerIdx}`;
         const segDurSec = ticksToSeconds(clip.durationTicks);
-        filterParts.push(
-          `[${inIdx}:v]${buildClipVisualChain(clip, asset.kind === "image", true).join(",")}[${rawSegLabel}]`
-        );
+        emitClipVisualFilters(inIdx, clip, asset.kind === "image", true, rawSegLabel, `vrp${vLayerIdx}`);
         vLayerIdx += 1;
 
         let segLabel = rawSegLabel;
@@ -533,7 +845,7 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
             `color=c=black@0:s=${dims.width}x${dims.height}:r=${fps}:d=${segDurSec.toFixed(3)},format=rgba[${canvasLbl}]`
           );
           filterParts.push(
-            `[${canvasLbl}][${rawSegLabel}]overlay=x='${lx}':y='${ly}':shortest=0:eof_action=pass[${posLbl}]`
+            `[${canvasLbl}][${rawSegLabel}]overlay=x='${lx}':y='${ly}':eval=frame:shortest=0:eof_action=pass[${posLbl}]`
           );
           segLabel = posLbl;
           vLayerIdx += 1;
@@ -577,27 +889,20 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
     }
   }
 
-  // Render Text / Shape overlays above video layers and below burned-in captions
-  const overlayPass = buildGraphicOverlayFilters(project.overlays, dims, totalSec);
-  if (overlayPass.filters.length > 0) {
-    const ovLabel = `vovl${vLayerIdx}`;
-    filterParts.push(`[${currentVideoLabel}]${overlayPass.filters.join(",")}[${ovLabel}]`);
-    currentVideoLabel = ovLabel;
-    vLayerIdx += 1;
-  }
-
-  const finalPixFmt =
-    encoder === "h264_qsv" || encoder === "h264_mf" ? "nv12" : "yuv420p";
-  if (ctx.assSubtitlePath) {
-    const escapedAss = escapeFfmpegFilterPath(ctx.assSubtitlePath);
-    const fontsArg = ctx.fontsDir
-      ? `:fontsdir='${escapeFfmpegFilterPath(ctx.fontsDir)}'`
-      : "";
-    filterParts.push(
-      `[${currentVideoLabel}]ass='${escapedAss}'${fontsArg},format=${finalPixFmt}[vout]`
-    );
-  } else {
-    filterParts.push(`[${currentVideoLabel}]format=${finalPixFmt}[vout]`);
+    // Render Text / Shape / Sticker overlays above video layers and below Spectrum/Particles/Captions
+    const overlayPass = emitGraphicOverlayPass({
+      overlays: project.overlays,
+      dims,
+      fps,
+      totalSec,
+      filterParts,
+      currentVideoLabel,
+      vLayerIdx,
+      registerStickerInput,
+    });
+    currentVideoLabel = overlayPass.currentVideoLabel;
+    vLayerIdx = overlayPass.vLayerIdx;
+    overlayPassCount = overlayPass.count;
   }
 
   // Pro Audio Submix Graph: per-track DSP rack, rubber-band keyframes, sidechain Auto-Ducking, LUFS + limiter
@@ -736,21 +1041,199 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
     filterParts.push(amixFilter);
 
     const targetLufs = project.settings.targetLoudnessLufs ?? -14;
+    const masterEqChain = buildMasterGraphicEqFilters(project.settings.masterEq);
+    const masterEqPrefix = masterEqChain.length > 0 ? `${masterEqChain.join(",")},` : "";
     filterParts.push(
-      `[amix0]loudnorm=I=${targetLufs}:TP=-1.0:LRA=11:dual_mono=true,aresample=48000,alimiter=limit=0.891:level=disabled,atrim=0:${totalSec.toFixed(3)}[aout]`
+      `[amix0]${masterEqPrefix}loudnorm=I=${targetLufs}:TP=-1.0:LRA=11:dual_mono=true,aresample=48000,alimiter=limit=0.891:level=disabled,atrim=0:${totalSec.toFixed(3)}[aout]`
     );
   }
 
+  let finalAudioLabel = "[aout]";
+  if (!isAudioOnly) {
+    // Audio Spectrum Pass (splits [aout] when audio-reactive visualizers are present)
+    const activeSpecs = (project.spectrumLayers ?? []).filter((s) => {
+      const st = Math.max(0, ticksToSeconds(s.startTicks));
+      const en = Math.min(totalSec, st + Math.max(0.1, ticksToSeconds(s.durationTicks)));
+      return en > st;
+    });
+
+    if (hasAudioOutput && activeSpecs.length > 0) {
+      const specBranches = activeSpecs.map((_, idx) => `[aspec${idx}]`);
+      finalAudioLabel = "[aout_final]";
+      filterParts.push(`[aout]asplit=${1 + activeSpecs.length}${finalAudioLabel}${specBranches.join("")}`);
+
+      for (let i = 0; i < activeSpecs.length; i++) {
+        const spec = activeSpecs[i];
+        const preset = getSpectrumPresetById(spec.presetId);
+        const startSec = Math.max(0, ticksToSeconds(spec.startTicks));
+        const endSec = Math.min(totalSec, startSec + Math.max(0.1, ticksToSeconds(spec.durationTicks)));
+        const sw = Math.max(64, Math.round(((spec.widthPct / 100) * dims.width) / 2) * 2);
+        const sh = Math.max(48, Math.round(((spec.heightPct / 100) * dims.height) / 2) * 2);
+        const cx = Math.round(dims.width * (0.5 + spec.x * 0.5));
+        const cy = Math.round(dims.height * (0.5 + spec.y * 0.5));
+        const hexOnly = (spec.primaryColor || preset?.primaryColor || "#2DD4BF").replace(/[^0-9a-fA-F]/g, "").slice(0, 6).padEnd(6, "0");
+        const opArg = (spec.opacity ?? 1) < 0.99 ? `,colorchannelmixer=aa=${Math.min(1, Math.max(0.1, spec.opacity)).toFixed(3)}` : "";
+
+        const mode = preset?.ffmpegMode ?? "showfreqs";
+        const visExpr =
+          mode === "showwaves"
+            ? `${specBranches[i]}showwaves=s=${sw}x${sh}:mode=line:rate=${fps}:colors=0x${hexOnly},colorkey=0x000000:0.12:0.10,format=rgba${opArg}`
+            : mode === "avectorscope"
+              ? `${specBranches[i]}avectorscope=s=${sw}x${sh}:rate=${fps}:draw=line:zoom=1.3,colorkey=0x000000:0.12:0.10,format=rgba${opArg}`
+              : `${specBranches[i]}showfreqs=s=${sw}x${sh}:mode=bar:ascale=log:fscale=log:colors=0x${hexOnly},fps=${fps},colorkey=0x000000:0.12:0.10,format=rgba${opArg}`;
+
+        const spLbl = `vspecl${vLayerIdx}`;
+        const nextOut = `vspeco${vLayerIdx}`;
+        filterParts.push(`${visExpr}[${spLbl}]`);
+        filterParts.push(
+          `[${currentVideoLabel}][${spLbl}]overlay=x=${Math.round(cx - sw / 2)}:y=${Math.round(cy - sh / 2)}:shortest=0:eof_action=pass:enable='between(t,${startSec.toFixed(3)},${endSec.toFixed(3)})'[${nextOut}]`
+        );
+        currentVideoLabel = nextOut;
+        vLayerIdx += 1;
+
+        if (spec.centerLogoAssetId && assetPaths[spec.centerLogoAssetId]) {
+          const logoIdx = registerStickerInput(spec.centerLogoAssetId);
+          if (logoIdx !== null) {
+            const logoSz = Math.max(24, Math.round((Math.min(sw, sh) * 0.42) / 2) * 2);
+            const logoLbl = `vslogo${vLayerIdx}`;
+            const logoOut = `vslogoo${vLayerIdx}`;
+            filterParts.push(
+              `[${logoIdx}:v]fps=${fps},format=rgba,scale=${logoSz}:-2[${logoLbl}]`
+            );
+            filterParts.push(
+              `[${currentVideoLabel}][${logoLbl}]overlay=x=${cx}-w/2:y=${cy}-h/2:shortest=0:eof_action=pass:enable='between(t,${startSec.toFixed(3)},${endSec.toFixed(3)})'[${logoOut}]`
+            );
+            currentVideoLabel = logoOut;
+            vLayerIdx += 1;
+          }
+        }
+      }
+    }
+
+    // Seamless-loop Alpha Particle Overlay Pass
+    if (ctx.particleMovPaths && (project.particleLayers?.length ?? 0) > 0) {
+      for (const ptcl of project.particleLayers ?? []) {
+        const movPath = ctx.particleMovPaths[ptcl.id];
+        if (!movPath) continue;
+        const startSec = Math.max(0, ticksToSeconds(ptcl.startTicks));
+        const endSec = Math.min(totalSec, startSec + Math.max(0.1, ticksToSeconds(ptcl.durationTicks)));
+        if (endSec <= startSec) continue;
+
+        const inIdx = inputs.filter((tok) => tok === "-i").length;
+        inputs.push("-stream_loop", "-1", "-t", totalSec.toFixed(3), "-i", movPath);
+        const ptLbl = `vptcl${vLayerIdx}`;
+        const nextOut = `vptclo${vLayerIdx}`;
+        filterParts.push(
+          `[${inIdx}:v]fps=${fps},scale=${dims.width}:${dims.height}:flags=bilinear,format=rgba[${ptLbl}]`
+        );
+        filterParts.push(
+          `[${currentVideoLabel}][${ptLbl}]overlay=0:0:shortest=0:eof_action=pass:enable='between(t,${startSec.toFixed(3)},${endSec.toFixed(3)})'[${nextOut}]`
+        );
+        currentVideoLabel = nextOut;
+        vLayerIdx += 1;
+      }
+    }
+
+    const finalPixFmt =
+      format === "webm"
+        ? "yuv420p"
+        : encoder === "h264_qsv" || encoder === "h264_mf"
+          ? "nv12"
+          : "yuv420p";
+    if (ctx.assSubtitlePath) {
+      const escapedAss = escapeFfmpegFilterPath(ctx.assSubtitlePath);
+      const fontsArg = ctx.fontsDir
+        ? `:fontsdir='${escapeFfmpegFilterPath(ctx.fontsDir)}'`
+        : "";
+      filterParts.push(
+        `[${currentVideoLabel}]ass='${escapedAss}'${fontsArg},format=${finalPixFmt}[vout]`
+      );
+    } else {
+      filterParts.push(`[${currentVideoLabel}]format=${finalPixFmt}[vout]`);
+    }
+  }
+
+  if (isAudioOnly) {
+    if (!hasAudioOutput) {
+      throw new Error("Timeline tidak memiliki audio untuk diekspor ke MP3.");
+    }
+    const mp3Args: string[] = [
+      "-y",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-progress",
+      "pipe:1",
+      "-nostats",
+      ...inputs,
+      "-filter_complex",
+      filterParts.join(";"),
+      "-map",
+      "[aout]",
+      "-vn",
+      "-t",
+      totalSec.toFixed(3),
+      "-c:a",
+      "libmp3lame",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      "-b:a",
+      "192k",
+      outputPath,
+    ];
+    return {
+      args: mp3Args,
+      expectedDurationSec: Number(totalSec.toFixed(2)),
+      width: 0,
+      height: 0,
+      transitionsAppliedCount: 0,
+      fxClipsCount: 0,
+      overlaysRenderedCount: 0,
+    };
+  }
+
+  const hwBitrate =
+    request.resolution === "4k"
+      ? "14000k"
+      : request.resolution === "1440p"
+        ? "9000k"
+        : "4500k";
+
   const encArgs =
-    encoder === "h264_qsv"
-      ? ["-c:v", "h264_qsv", "-global_quality", "23", "-g", String(fps * 2)]
-      : encoder === "h264_nvenc"
-        ? ["-c:v", "h264_nvenc", "-cq", "23", "-preset", "p4", "-g", String(fps * 2)]
-        : encoder === "h264_amf"
-          ? ["-c:v", "h264_amf", "-b:v", "4500k", "-g", String(fps * 2)]
-          : encoder === "h264_mf"
-            ? ["-c:v", "h264_mf", "-b:v", "4500k", "-g", String(fps * 2)]
-            : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-g", String(fps * 2)];
+    format === "webm"
+      ? [
+          "-c:v",
+          "libvpx-vp9",
+          "-crf",
+          "32",
+          "-b:v",
+          "0",
+          "-deadline",
+          "realtime",
+          "-cpu-used",
+          "4",
+          "-row-mt",
+          "1",
+          "-g",
+          String(fps * 2),
+        ]
+      : encoder === "h264_qsv"
+        ? ["-c:v", "h264_qsv", "-global_quality", "23", "-g", String(fps * 2)]
+        : encoder === "h264_nvenc"
+          ? ["-c:v", "h264_nvenc", "-cq", "23", "-preset", "p4", "-g", String(fps * 2)]
+          : encoder === "h264_amf"
+            ? ["-c:v", "h264_amf", "-b:v", hwBitrate, "-g", String(fps * 2)]
+            : encoder === "h264_mf"
+              ? ["-c:v", "h264_mf", "-b:v", hwBitrate, "-g", String(fps * 2)]
+              : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-g", String(fps * 2)];
+
+  const audioArgs = hasAudioOutput
+    ? format === "webm"
+      ? ["-c:a", "libopus", "-ar", "48000", "-ac", "2", "-b:a", "128k"]
+      : ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k"]
+    : [];
 
   const args: string[] = [
     "-y",
@@ -765,15 +1248,12 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
     filterParts.join(";"),
     "-map",
     "[vout]",
-    ...(hasAudioOutput ? ["-map", "[aout]"] : ["-an"]),
+    ...(hasAudioOutput ? ["-map", finalAudioLabel] : ["-an"]),
     "-t",
     totalSec.toFixed(3),
     ...encArgs,
-    ...(hasAudioOutput
-      ? ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k"]
-      : []),
-    "-movflags",
-    "+faststart",
+    ...audioArgs,
+    ...(format === "mp4" ? ["-movflags", "+faststart"] : []),
     outputPath,
   ];
 
@@ -784,7 +1264,7 @@ export function buildFfmpegExportArgs(ctx: ExportBuildContext): {
     height: dims.height,
     transitionsAppliedCount,
     fxClipsCount,
-    overlaysRenderedCount: overlayPass.count,
+    overlaysRenderedCount: overlayPassCount,
   };
 }
 
@@ -801,6 +1281,8 @@ export async function exportProjectToMp4(params: {
   onStage?: (stage: "preparing" | "encoding" | "verifying", pct: number, message: string) => void;
 }): Promise<ExportVerificationResult> {
   const { project, request, assetPaths, outputPath, encoder, fontsDir, lutsDir, signal, onProgress, onStage } = params;
+  const format = request.format ?? "mp4";
+  const isAudioOnly = format === "mp3";
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
 
   const report = (stage: "preparing" | "encoding" | "verifying", pct: number, msg: string) => {
@@ -812,7 +1294,7 @@ export async function exportProjectToMp4(params: {
     throw new ExportCancelledError();
   }
 
-  const tmpOutputPath = `${outputPath}.tmp.mp4`;
+  const tmpOutputPath = `${outputPath}.tmp.${format}`;
   await fs.rm(tmpOutputPath, { force: true }).catch(() => undefined);
 
   const totalSec = ticksToSeconds(computeTimelineDurationTicks(project));
@@ -820,10 +1302,10 @@ export async function exportProjectToMp4(params: {
     throw new Error("Timeline kosong. Tambahkan minimal satu klip sebelum export.");
   }
 
-  // Generate temporary ASS subtitle file for libass burn-in when Captions are enabled
+  // Generate temporary ASS subtitle file for libass burn-in when Captions are enabled (video formats only)
   let assSubtitlePath: string | undefined;
   let captionsBurnedCount = 0;
-  if (project.captions?.enabled) {
+  if (!isAudioOnly && project.captions?.enabled) {
     const beats = buildActiveCaptionBeats(project);
     if (beats.length > 0) {
       const dims = getDimensionsForAspectRatio(project.settings.aspectRatio, request.resolution);
@@ -834,14 +1316,109 @@ export async function exportProjectToMp4(params: {
     }
   }
 
-  // Rough size estimate: ~0.65 MB/sec for 1080p, ~0.35 MB/sec for 720p
-  const estBytes = Math.round(
-    totalSec * (request.resolution === "1080p" ? 680_000 : 360_000)
-  );
+  // Rough size estimate based on format & resolution
+  const bytesPerSec =
+    format === "mp3"
+      ? 28_000
+      : request.resolution === "4k"
+        ? 2_400_000
+        : request.resolution === "1440p"
+          ? 1_200_000
+          : request.resolution === "1080p"
+            ? 680_000
+            : 360_000;
+  const estBytes = Math.round(totalSec * bytesPerSec);
   const diskCheck = await checkExportDiskBudget(path.dirname(outputPath), estBytes);
   if (!diskCheck.ok) {
     if (assSubtitlePath) await fs.rm(assSubtitlePath, { force: true }).catch(() => undefined);
     throw new Error(diskCheck.reason ?? "Ruang disk tidak mencukupi untuk export.");
+  }
+
+  // Pre-render seamless-loop RGBA particle overlay clips when present
+  const particleMovPaths: Record<string, string> = {};
+  const tempParticleFiles: string[] = [];
+  if (!isAudioOnly && (project.particleLayers?.length ?? 0) > 0) {
+    const dims = getDimensionsForAspectRatio(project.settings.aspectRatio, request.resolution);
+    report("preparing", 2, "Menyiapkan layer partikel animasi...");
+    for (const ptcl of project.particleLayers ?? []) {
+      const st = Math.max(0, ticksToSeconds(ptcl.startTicks));
+      const en = Math.min(totalSec, st + Math.max(0.1, ticksToSeconds(ptcl.durationTicks)));
+      if (en <= st) continue;
+      const movPath = `${outputPath}.ptcl-${ptcl.id}.mov`;
+      const ok = await renderParticleLoopMov({
+        layer: ptcl,
+        width: dims.width,
+        height: dims.height,
+        fps: Math.min(24, request.fps),
+        outPath: movPath,
+        loopSec: 2.5,
+      });
+      if (ok) {
+        particleMovPaths[ptcl.id] = movPath;
+        tempParticleFiles.push(movPath);
+      }
+    }
+  }
+
+  // Pre-render custom polygon mask PNGs when present
+  const clipMaskPaths: Record<string, string> = {};
+  if (!isAudioOnly) {
+    const dims = getDimensionsForAspectRatio(project.settings.aspectRatio, request.resolution);
+    for (const track of project.tracks) {
+      if (track.kind !== "video" || track.muted) continue;
+      for (const clip of track.clips) {
+        if (clip.polygonMask?.enabled && clip.polygonMask.points.length >= 3) {
+          const maskPath = `${outputPath}.mask-${clip.id}.png`;
+          const ok = await renderPolygonMaskPng({
+            mask: clip.polygonMask,
+            width: dims.width,
+            height: dims.height,
+            outPath: maskPath,
+          });
+          if (ok) {
+            clipMaskPaths[clip.id] = maskPath;
+            tempParticleFiles.push(maskPath);
+          }
+        }
+      }
+    }
+  }
+
+  // Resolve exact beat timestamps for Beat-Reactive FX (persisted project beats -> else auto-detect from audio)
+  let beatTimesSec: number[] = (project.settings.beatTicks ?? []).map(ticksToSeconds);
+  const usesBeatFx =
+    !isAudioOnly &&
+    project.tracks.some(
+      (t) =>
+        t.kind === "video" &&
+        !t.muted &&
+        t.clips.some(
+          (c) =>
+            c.videoFx &&
+            (c.videoFx.presetId === "beat-glow" ||
+              c.videoFx.presetId === "beat-side-blur" ||
+              c.videoFx.presetId === "beat-shockwave") &&
+            c.videoFx.intensity > 0.01
+        )
+    );
+  if (usesBeatFx && beatTimesSec.length === 0) {
+    const musicTrack = project.tracks.find((t) => t.role === "music" && !t.muted && t.clips.length > 0);
+    const dlgTrack = project.tracks.find((t) => t.role === "dialogue" && !t.muted && t.clips.length > 0);
+    const audioClip = musicTrack?.clips[0] ?? dlgTrack?.clips[0];
+    const audioPath = audioClip ? assetPaths[audioClip.assetId] : undefined;
+    if (audioClip && audioPath) {
+      report("preparing", 3, "Mendeteksi timestamp beat audio untuk sinkronisasi efek...");
+      const detected = await detectAudioBeats(audioPath).catch(() => ({ bpm: null, beatTicks: [] as number[] }));
+      const offsetTicks = audioClip.timelineStartTicks - audioClip.sourceInTicks;
+      beatTimesSec = detected.beatTicks
+        .map((t) => Math.round(t / Math.max(0.25, audioClip.speed) + offsetTicks))
+        .filter(
+          (t) =>
+            t >= audioClip.timelineStartTicks &&
+            t <= audioClip.timelineStartTicks + audioClip.durationTicks
+        )
+        .map(ticksToSeconds);
+    }
   }
 
   const runEncode = async (activeEncoder: HardwareProbeResult["bestEncoder"]) => {
@@ -857,6 +1434,9 @@ export async function exportProjectToMp4(params: {
       assSubtitlePath,
       fontsDir,
       lutsDir,
+      particleMovPaths,
+      clipMaskPaths,
+      beatTimesSec,
     });
     const t0 = Date.now();
 
@@ -916,8 +1496,10 @@ export async function exportProjectToMp4(params: {
     return { built, elapsedMs: Date.now() - t0 };
   };
 
-  report("preparing", 4, `Menyiapkan hardware encoder (${encoder})...`);
-  let usedEncoder = encoder;
+  const displayEncoder =
+    format === "mp3" ? "libmp3lame" : format === "webm" ? "libvpx-vp9" : encoder;
+  report("preparing", 4, `Menyiapkan encoder (${displayEncoder})...`);
+  let usedEncoder: string = displayEncoder;
   let encodeOut: Awaited<ReturnType<typeof runEncode>>;
 
   try {
@@ -928,7 +1510,7 @@ export async function exportProjectToMp4(params: {
       if (assSubtitlePath) await fs.rm(assSubtitlePath, { force: true }).catch(() => undefined);
       throw new ExportCancelledError();
     }
-    if (encoder !== "libx264") {
+    if (format === "mp4" && encoder !== "libx264") {
       report("encoding", 10, `Encoder ${encoder} gagal, beralih ke fallback libx264...`);
       usedEncoder = "libx264";
       try {
@@ -945,6 +1527,9 @@ export async function exportProjectToMp4(params: {
     }
   } finally {
     if (assSubtitlePath) await fs.rm(assSubtitlePath, { force: true }).catch(() => undefined);
+    for (const pf of tempParticleFiles) {
+      await fs.rm(pf, { force: true }).catch(() => undefined);
+    }
   }
 
   if (signal?.aborted) {
@@ -952,7 +1537,7 @@ export async function exportProjectToMp4(params: {
     throw new ExportCancelledError();
   }
 
-  report("verifying", 95, "Memverifikasi container MP4 dan loudness EBU R128...");
+  report("verifying", 95, `Memverifikasi container ${format.toUpperCase()} dan loudness EBU R128...`);
   const probed = await probeMediaFile(tmpOutputPath, "export-verify", path.basename(outputPath));
   const loudness = probed.hasAudio
     ? await measureAudioLoudness(tmpOutputPath)
@@ -983,11 +1568,11 @@ export async function exportProjectToMp4(params: {
     durationSec: actualDurationSec,
     expectedDurationSec: encodeOut.built.expectedDurationSec,
     durationDeltaSec,
-    width: probed.width ?? encodeOut.built.width,
-    height: probed.height ?? encodeOut.built.height,
-    fps: probed.fps ?? request.fps,
-    videoCodec: probed.codec ?? "h264",
-    audioCodec: probed.hasAudio ? "aac" : null,
+    width: isAudioOnly ? 0 : (probed.width ?? encodeOut.built.width),
+    height: isAudioOnly ? 0 : (probed.height ?? encodeOut.built.height),
+    fps: isAudioOnly ? 0 : (probed.fps ?? request.fps),
+    videoCodec: isAudioOnly ? "none" : (probed.codec ?? (format === "webm" ? "vp9" : "h264")),
+    audioCodec: probed.hasAudio ? (format === "mp3" ? "mp3" : format === "webm" ? "opus" : "aac") : null,
     sampleRate: probed.sampleRate ?? null,
     encoderUsed: usedEncoder,
     exportDurationMs: encodeOut.elapsedMs,

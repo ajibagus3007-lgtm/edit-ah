@@ -1,5 +1,7 @@
 import type { RamPerformanceProfile } from "../api/engineClient";
 
+export type PlaybackResolution = "auto" | "full" | "half" | "quarter";
+
 export interface RamProfileLimits {
   profile: RamPerformanceProfile;
   label: string;
@@ -70,6 +72,7 @@ function releaseSource(src: CachedFrameSource): void {
  */
 class RamFrameCache {
   private profile: RamPerformanceProfile = "balanced";
+  private playbackResolution: PlaybackResolution = "auto";
   private entries = new Map<string, CacheEntry>();
   private usedBytes = 0;
   private lastValidByAsset = new Map<string, HTMLCanvasElement>();
@@ -82,6 +85,14 @@ class RamFrameCache {
 
   getProfile(): RamPerformanceProfile {
     return this.profile;
+  }
+
+  setPlaybackResolution(res: PlaybackResolution): void {
+    this.playbackResolution = res;
+  }
+
+  getPlaybackResolution(): PlaybackResolution {
+    return this.playbackResolution;
   }
 
   getLimits(): RamProfileLimits {
@@ -115,8 +126,19 @@ class RamFrameCache {
     if (vw <= 0 || vh <= 0 || video.readyState < 2) return;
 
     const now = performance.now();
-    // Always keep lightweight last-valid-frame canvas per asset (capped at 720p)
-    const maxW = this.profile === "max" ? 960 : this.profile === "balanced" ? 720 : 480;
+    // Always keep lightweight last-valid-frame canvas per asset capped by playbackResolution
+    const maxW =
+      this.playbackResolution === "full"
+        ? 1280
+        : this.playbackResolution === "half"
+          ? 640
+          : this.playbackResolution === "quarter"
+            ? 360
+            : this.profile === "max"
+              ? 960
+              : this.profile === "balanced"
+                ? 720
+                : 480;
     const scale = vw > maxW ? maxW / vw : 1;
     const cw = Math.max(2, Math.round(vw * scale));
     const ch = Math.max(2, Math.round(vh * scale));

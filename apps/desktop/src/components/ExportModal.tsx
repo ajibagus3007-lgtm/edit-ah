@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   computeTimelineDurationTicks,
+  ExportFormat,
   ExportProgress,
   ExportResolution,
   FpsOption,
@@ -18,7 +19,8 @@ export function ExportModal() {
   const disk = useEditorStore((s) => s.disk);
   const setExportModalOpen = useEditorStore((s) => s.setExportModalOpen);
 
-  const [resolution, setResolution] = useState<ExportResolution>("720p");
+  const [format, setFormat] = useState<ExportFormat>("mp4");
+  const [resolution, setResolution] = useState<ExportResolution>("1080p");
   const [fps, setFps] = useState<FpsOption>(project.settings.fps);
   const [job, setJob] = useState<ExportProgress | null>(null);
   const [starting, setStarting] = useState(false);
@@ -74,6 +76,7 @@ export function ExportModal() {
       const jobId = await startExportJob(project, {
         resolution,
         fps,
+        format,
         preferredEncoder: hardware?.bestEncoder,
       });
       setJob({
@@ -114,7 +117,11 @@ export function ExportModal() {
       >
         <div className="flex items-center justify-between">
           <h2 id="export-modal-title" className="text-base font-bold">
-            Export Video MP4
+            {format === "mp3"
+              ? "Export Audio MP3"
+              : format === "webm"
+                ? "Export Video WebM"
+                : "Export Video MP4"}
           </h2>
           <button
             type="button"
@@ -126,13 +133,37 @@ export function ExportModal() {
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="space-y-1">
+            <label htmlFor="export-format" className="block text-xs font-semibold">
+              Format
+            </label>
+            <select
+              id="export-format"
+              data-testid="export-format-select"
+              value={format}
+              onChange={(e) => setFormat(e.target.value as ExportFormat)}
+              className="h-9 w-full rounded-md border px-2 text-xs font-medium"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <option value="mp4">MP4 (H.264)</option>
+              <option value="webm">WebM (VP9)</option>
+              <option value="mp3">MP3 (Audio)</option>
+            </select>
+          </div>
+
           <div className="space-y-1">
             <label htmlFor="export-res" className="block text-xs font-semibold">
               Resolusi
             </label>
             <select
               id="export-res"
+              data-testid="export-res-select"
+              disabled={format === "mp3"}
               value={resolution}
               onChange={(e) => setResolution(e.target.value as ExportResolution)}
               className="h-9 w-full rounded-md border px-2 text-xs font-medium"
@@ -142,8 +173,10 @@ export function ExportModal() {
                 color: "var(--text-primary)",
               }}
             >
-              <option value="720p">720p (Cepat & Hemat)</option>
-              <option value="1080p">1080p Full HD</option>
+              <option value="720p">720p HD</option>
+              <option value="1080p">1080p FHD</option>
+              <option value="1440p">1440p 2K</option>
+              <option value="4k">4K (2160p)</option>
             </select>
           </div>
 
@@ -153,6 +186,7 @@ export function ExportModal() {
             </label>
             <select
               id="export-fps"
+              disabled={format === "mp3"}
               value={fps}
               onChange={(e) => setFps(Number(e.target.value) as FpsOption)}
               className="h-9 w-full rounded-md border px-2 text-xs font-medium"
@@ -180,7 +214,11 @@ export function ExportModal() {
           <p>
             Encoder:{" "}
             <strong style={{ color: "var(--text-primary)" }}>
-              {hardware?.bestEncoderLabel ?? "CPU x264"}
+              {format === "mp3"
+                ? "libmp3lame (MP3 192 kbps)"
+                : format === "webm"
+                  ? "libvpx-vp9 + Opus (WebM)"
+                  : (hardware?.bestEncoderLabel ?? "CPU x264")}
             </strong>
           </p>
           <p className="tabular-nums">
@@ -191,7 +229,7 @@ export function ExportModal() {
             {freeGb ? ` | Sisa disk: ${freeGb} GB` : ""}
           </p>
           <p>
-            Audio: AAC 48 kHz | Target{" "}
+            Audio: {format === "mp3" ? "MP3" : format === "webm" ? "Opus" : "AAC"} 48 kHz | Target{" "}
             <strong style={{ color: "var(--text-primary)" }}>
               {project.settings.targetLoudnessLufs} LUFS
             </strong>{" "}
@@ -300,7 +338,9 @@ export function ExportModal() {
               <span>Encoder: {job.result.encoderUsed}</span>
               <span>Ukuran: {(job.result.sizeBytes / (1024 * 1024)).toFixed(2)} MB</span>
               <span>
-                Video: {job.result.width}x{job.result.height} ({job.result.videoCodec})
+                {job.result.videoCodec === "none"
+                  ? "Video: Audio saja (MP3)"
+                  : `Video: ${job.result.width}x${job.result.height} (${job.result.videoCodec})`}
               </span>
               <span>Audio: {job.result.audioCodec ?? "none"}</span>
               <span>
@@ -373,7 +413,11 @@ export function ExportModal() {
           }}
         >
           <Download className="h-4 w-4" aria-hidden="true" />
-          <span>{starting ? "Menyiapkan..." : "Mulai Export MP4"}</span>
+          <span>
+            {starting
+              ? "Menyiapkan..."
+              : `Mulai Export ${format.toUpperCase()}`}
+          </span>
         </button>
         <BrandWatermark />
       </div>

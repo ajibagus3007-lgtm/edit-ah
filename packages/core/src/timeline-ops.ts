@@ -67,6 +67,7 @@ function cloneProject(project: EditAhProject): EditAhProject {
     settings: {
       ...project.settings,
       autoDucking: { ...project.settings.autoDucking },
+      ...(project.settings.beatTicks ? { beatTicks: [...project.settings.beatTicks] } : {}),
     },
     assets: { ...project.assets },
     transcripts: Object.fromEntries(
@@ -78,7 +79,14 @@ function cloneProject(project: EditAhProject): EditAhProject {
       ignoredFillers: [...(project.roughCut?.ignoredFillers ?? [])],
     },
     captions: { ...project.captions },
-    overlays: (project.overlays ?? []).map((o) => ({ ...o })),
+    overlays: (project.overlays ?? []).map((o) => ({
+      ...o,
+      ...(o.gradientColors
+        ? { gradientColors: [o.gradientColors[0], o.gradientColors[1]] as [string, string] }
+        : {}),
+    })),
+    spectrumLayers: (project.spectrumLayers ?? []).map((s) => ({ ...s })),
+    particleLayers: (project.particleLayers ?? []).map((p) => ({ ...p })),
     customFonts: (project.customFonts ?? []).map((f) => ({ ...f })),
     customLuts: (project.customLuts ?? []).map((l) => ({ ...l })),
     tracks: project.tracks.map((t) => ({
@@ -98,9 +106,43 @@ function cloneProject(project: EditAhProject): EditAhProject {
         },
         ...(c.transitionIn ? { transitionIn: { ...c.transitionIn } } : {}),
         ...(c.videoFx ? { videoFx: { ...c.videoFx } } : {}),
-        ...(c.colorGrade ? { colorGrade: { ...c.colorGrade } } : {}),
+        ...(c.colorGrade
+          ? {
+              colorGrade: {
+                ...c.colorGrade,
+                ...(c.colorGrade.curves
+                  ? {
+                      curves: {
+                        master: c.colorGrade.curves.master.map((p) => ({ ...p })),
+                        r: c.colorGrade.curves.r.map((p) => ({ ...p })),
+                        g: c.colorGrade.curves.g.map((p) => ({ ...p })),
+                        b: c.colorGrade.curves.b.map((p) => ({ ...p })),
+                      },
+                    }
+                  : {}),
+                ...(c.colorGrade.selectiveColor
+                  ? {
+                      selectiveColor: Object.fromEntries(
+                        Object.entries(c.colorGrade.selectiveColor).map(([k, v]) => [
+                          k,
+                          v ? { ...v } : v,
+                        ])
+                      ),
+                    }
+                  : {}),
+              },
+            }
+          : {}),
         ...(c.motion ? { motion: { ...c.motion } } : {}),
         ...(c.chromaKey ? { chromaKey: { ...c.chromaKey } } : {}),
+        ...(c.polygonMask
+          ? {
+              polygonMask: {
+                ...c.polygonMask,
+                points: c.polygonMask.points.map((p) => ({ ...p })),
+              },
+            }
+          : {}),
       })),
     })),
   };
@@ -697,6 +739,11 @@ export function updateClipProperties(
   if (patch.label !== undefined) clip.label = patch.label;
   if (patch.preservePitch !== undefined) clip.preservePitch = patch.preservePitch;
   if (patch.transform) {
+    const rawFit = patch.transform.fitMode ?? clip.transform.fitMode ?? "contain";
+    const safeFit =
+      rawFit === "cover" || rawFit === "blur-bg" || rawFit === "contain"
+        ? rawFit
+        : "contain";
     clip.transform = {
       ...clip.transform,
       ...patch.transform,
@@ -705,6 +752,9 @@ export function updateClipProperties(
       scale: Math.min(3, Math.max(0.25, patch.transform.scale ?? clip.transform.scale)),
       rotation: clamp(patch.transform.rotation ?? clip.transform.rotation, -360, 360),
       opacity: Math.min(1, Math.max(0, patch.transform.opacity ?? clip.transform.opacity)),
+      fitMode: safeFit,
+      flipH: Boolean(patch.transform.flipH ?? clip.transform.flipH ?? false),
+      flipV: Boolean(patch.transform.flipV ?? clip.transform.flipV ?? false),
     };
   }
   if (patch.audio) {
@@ -963,4 +1013,244 @@ export function evaluateClipAudioGainDbAtOffset(
     }
   }
   return clip.audio.gainDb;
+}
+
+function cloneClipDeep(clip: TimelineClip): TimelineClip {
+  return {
+    ...clip,
+    id: makeUniqueId("clip"),
+    linkGroupId: undefined,
+    transform: {
+      ...clip.transform,
+      ...(clip.transform.keyframes
+        ? { keyframes: clip.transform.keyframes.map((k) => ({ ...k, id: makeUniqueId("kf") })) }
+        : {}),
+    },
+    audio: {
+      ...clip.audio,
+      keyframes: clip.audio.keyframes
+        ? clip.audio.keyframes.map((k) => ({ ...k, id: makeUniqueId("akf") }))
+        : [],
+    },
+    ...(clip.transitionIn ? { transitionIn: { ...clip.transitionIn } } : {}),
+    ...(clip.videoFx ? { videoFx: { ...clip.videoFx } } : {}),
+    ...(clip.colorGrade
+      ? {
+          colorGrade: {
+            ...clip.colorGrade,
+            ...(clip.colorGrade.curves
+              ? {
+                  curves: {
+                    master: clip.colorGrade.curves.master.map((p) => ({ ...p })),
+                    r: clip.colorGrade.curves.r.map((p) => ({ ...p })),
+                    g: clip.colorGrade.curves.g.map((p) => ({ ...p })),
+                    b: clip.colorGrade.curves.b.map((p) => ({ ...p })),
+                  },
+                }
+              : {}),
+            ...(clip.colorGrade.selectiveColor
+              ? {
+                  selectiveColor: Object.fromEntries(
+                    Object.entries(clip.colorGrade.selectiveColor).map(([k, v]) => [
+                      k,
+                      v ? { ...v } : v,
+                    ])
+                  ),
+                }
+              : {}),
+          },
+        }
+      : {}),
+    ...(clip.motion ? { motion: { ...clip.motion } } : {}),
+    ...(clip.chromaKey ? { chromaKey: { ...clip.chromaKey } } : {}),
+    ...(clip.polygonMask
+      ? {
+          polygonMask: {
+            ...clip.polygonMask,
+            points: clip.polygonMask.points.map((p) => ({ ...p })),
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * Duplicates a clip directly after itself (Ctrl+D). Preserves transform, audio, FX, and keyframes.
+ */
+export function duplicateClip(
+  project: EditAhProject,
+  clipId: string
+): { project: EditAhProject; newClipId: string | null } {
+  const next = cloneProject(project);
+  const loc = findClipLocation(next, clipId);
+  if (!loc || loc.track.locked) return { project, newClipId: null };
+
+  const copy = cloneClipDeep(loc.clip);
+  const insertAt = loc.clip.timelineStartTicks + loc.clip.durationTicks;
+  copy.timelineStartTicks = insertAt;
+  copy.label = `${loc.clip.label} (Salinan)`;
+
+  for (const existing of loc.track.clips) {
+    if (existing.timelineStartTicks >= insertAt) {
+      existing.timelineStartTicks += copy.durationTicks;
+    }
+  }
+  loc.track.clips.push(copy);
+  loc.track.clips.sort((a, b) => a.timelineStartTicks - b.timelineStartTicks);
+
+  return { project: next, newClipId: copy.id };
+}
+
+/**
+ * Pastes a previously copied clip snapshot at targetTicks on a compatible track (Ctrl+V).
+ */
+export function pasteClipAtPlayhead(
+  project: EditAhProject,
+  sourceClip: TimelineClip,
+  targetTicks: number
+): { project: EditAhProject; newClipId: string | null } {
+  const next = cloneProject(project);
+  if (!next.assets[sourceClip.assetId]) return { project, newClipId: null };
+
+  const desiredTrack =
+    sourceClip.kind === "audio"
+      ? next.tracks.find((t) => t.kind === "audio" && !t.locked && t.role === "music") ??
+        next.tracks.find((t) => t.kind === "audio" && !t.locked)
+      : next.tracks.find((t) => t.role === "overlay" && !t.locked) ??
+        next.tracks.find((t) => t.role === "main" && !t.locked);
+
+  if (!desiredTrack) return { project, newClipId: null };
+
+  const copy = cloneClipDeep(sourceClip);
+  copy.timelineStartTicks = Math.max(0, Math.round(targetTicks));
+
+  if (desiredTrack.role === "main" && next.settings.magneticMainTrack) {
+    for (const existing of desiredTrack.clips) {
+      if (existing.timelineStartTicks >= copy.timelineStartTicks) {
+        existing.timelineStartTicks += copy.durationTicks;
+      }
+    }
+  }
+
+  desiredTrack.clips.push(copy);
+  desiredTrack.clips.sort((a, b) => a.timelineStartTicks - b.timelineStartTicks);
+  return { project: next, newClipId: copy.id };
+}
+
+/**
+ * Match End (Shift+W): trims or removes all unlocked track segments past playheadTicks.
+ */
+export function matchEndAllTracksToPlayhead(
+  project: EditAhProject,
+  playheadTicks: number
+): { project: EditAhProject; affectedCount: number } {
+  const safeTick = Math.max(MIN_CLIP_DURATION_TICKS, Math.round(playheadTicks));
+  const next = cloneProject(project);
+  let affectedCount = 0;
+
+  for (const track of next.tracks) {
+    if (track.locked) continue;
+    const kept: TimelineClip[] = [];
+    for (const clip of track.clips) {
+      if (clip.timelineStartTicks >= safeTick) {
+        affectedCount += 1;
+        continue;
+      }
+      const end = clip.timelineStartTicks + clip.durationTicks;
+      if (end > safeTick) {
+        const asset = next.assets[clip.assetId];
+        if (applyEdgeTrimToClip(clip, asset, "end", safeTick)) {
+          affectedCount += 1;
+        }
+      }
+      kept.push(clip);
+    }
+    track.clips = kept;
+  }
+
+  return affectedCount > 0 ? { project: next, affectedCount } : { project, affectedCount: 0 };
+}
+
+/**
+ * Inserts a captured still freeze-frame image clip at playheadTicks and shifts subsequent clips on that track.
+ */
+export function insertFreezeFrameClip(
+  project: EditAhProject,
+  freezeAsset: MediaAsset,
+  targetTrackId: string,
+  playheadTicks: number,
+  durationSec = 2
+): { project: EditAhProject; newClipId: string | null } {
+  const next = cloneProject(project);
+  const track = next.tracks.find((t) => t.id === targetTrackId && t.kind === "video");
+  if (!track || track.locked) return { project, newClipId: null };
+
+  next.assets[freezeAsset.id] = { ...freezeAsset };
+  const safeTick = Math.max(0, Math.round(playheadTicks));
+  const durTicks = Math.max(MIN_CLIP_DURATION_TICKS, secondsToTicks(durationSec));
+
+  // If playhead sits inside an existing clip on this track, split it cleanly first
+  const inside = track.clips.find(
+    (c) =>
+      safeTick > c.timelineStartTicks + MIN_CLIP_DURATION_TICKS &&
+      safeTick < c.timelineStartTicks + c.durationTicks - MIN_CLIP_DURATION_TICKS
+  );
+
+  let insertTick = safeTick;
+  if (inside) {
+    const splitRes = splitClipAtTick(next, inside.id, safeTick);
+    if (splitRes.rightClipId) {
+      const upgraded = splitRes.project;
+      const upgradedTrack = upgraded.tracks.find((t) => t.id === targetTrackId)!;
+      const rightClip = upgradedTrack.clips.find((c) => c.id === splitRes.rightClipId);
+      if (rightClip) {
+        insertTick = rightClip.timelineStartTicks;
+      }
+      for (const c of upgradedTrack.clips) {
+        if (c.timelineStartTicks >= insertTick) {
+          c.timelineStartTicks += durTicks;
+        }
+      }
+      const freezeClip: TimelineClip = {
+        id: makeUniqueId("clip"),
+        assetId: freezeAsset.id,
+        label: freezeAsset.name,
+        kind: "image",
+        timelineStartTicks: insertTick,
+        durationTicks: durTicks,
+        sourceInTicks: 0,
+        sourceOutTicks: durTicks,
+        speed: 1,
+        preservePitch: true,
+        transform: { ...DEFAULT_CLIP_TRANSFORM },
+        audio: { ...DEFAULT_AUDIO_CLIP_SETTINGS, muted: true },
+      };
+      upgradedTrack.clips.push(freezeClip);
+      upgradedTrack.clips.sort((a, b) => a.timelineStartTicks - b.timelineStartTicks);
+      return { project: upgraded, newClipId: freezeClip.id };
+    }
+  }
+
+  for (const c of track.clips) {
+    if (c.timelineStartTicks >= insertTick) {
+      c.timelineStartTicks += durTicks;
+    }
+  }
+  const freezeClip: TimelineClip = {
+    id: makeUniqueId("clip"),
+    assetId: freezeAsset.id,
+    label: freezeAsset.name,
+    kind: "image",
+    timelineStartTicks: insertTick,
+    durationTicks: durTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durTicks,
+    speed: 1,
+    preservePitch: true,
+    transform: { ...DEFAULT_CLIP_TRANSFORM },
+    audio: { ...DEFAULT_AUDIO_CLIP_SETTINGS, muted: true },
+  };
+  track.clips.push(freezeClip);
+  track.clips.sort((a, b) => a.timelineStartTicks - b.timelineStartTicks);
+  return { project: next, newClipId: freezeClip.id };
 }

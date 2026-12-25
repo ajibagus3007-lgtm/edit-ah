@@ -137,3 +137,204 @@ export async function ensureProxyForAsset(params: {
     return { proxyPath: null, status: "skipped" };
   }
 }
+
+/**
+ * Extracts a lightweight, browser-safe audio-only AAC 48kHz .m4a (+faststart) stream
+ * so long-duration playback never streams or re-seeks multi-GB video files inside <audio>.
+ */
+export async function ensureAudioPreviewForAsset(params: {
+  assetId: string;
+  sourcePath: string;
+  proxyDir: string;
+}): Promise<{ audioProxyPath: string | null; audioProxyRev?: number; status: "ready" | "skipped" }> {
+  const { assetId, sourcePath, proxyDir } = params;
+  await fs.mkdir(proxyDir, { recursive: true });
+
+  const audioProxyPath = path.join(proxyDir, `${assetId}.audio.m4a`);
+  const tmpAudioPath = path.join(proxyDir, `${assetId}.audio.tmp.m4a`);
+
+  try {
+    await fs.rm(tmpAudioPath, { force: true }).catch(() => undefined);
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        sourcePath,
+        "-vn",
+        "-map",
+        "0:a:0?",
+        "-c:a",
+        "aac",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+        tmpAudioPath,
+      ],
+      { timeout: 120000 }
+    );
+
+    const st = await fs.stat(tmpAudioPath);
+    if (!st.isFile() || st.size < 512) {
+      await fs.rm(tmpAudioPath, { force: true }).catch(() => undefined);
+      return { audioProxyPath: null, status: "skipped" };
+    }
+
+    await fs.rename(tmpAudioPath, audioProxyPath);
+    const finalStat = await fs.stat(audioProxyPath);
+    return {
+      audioProxyPath,
+      audioProxyRev: Math.floor(finalStat.mtimeMs),
+      status: "ready",
+    };
+  } catch {
+    await fs.rm(tmpAudioPath, { force: true }).catch(() => undefined);
+    return { audioProxyPath: null, status: "skipped" };
+  }
+}
+
+export const FILMSTRIP_FRAME_W = 80;
+export const FILMSTRIP_FRAME_H = 45;
+
+/**
+ * Generates an atomic horizontal JPEG filmstrip sprite (4..24 tiles @ 80x45)
+ * for timeline video clip thumbnails with minimal disk and RAM footprint.
+ */
+export async function ensureFilmstripForAsset(params: {
+  assetId: string;
+  sourcePath: string;
+  proxyDir: string;
+  durationSec?: number;
+}): Promise<{
+  filmstripPath: string | null;
+  frameCount: number;
+  frameWidth: number;
+  frameHeight: number;
+}> {
+  const { assetId, sourcePath, proxyDir, durationSec } = params;
+  await fs.mkdir(proxyDir, { recursive: true });
+
+  const safeDur = Math.max(
+    0.5,
+    Number.isFinite(durationSec) && (durationSec ?? 0) > 0 ? durationSec! : 6
+  );
+  const frameCount = Math.max(4, Math.min(24, Math.ceil(safeDur / 2)));
+  const filmstripPath = path.join(proxyDir, `${assetId}.strip.jpg`);
+  const tmpPath = path.join(proxyDir, `${assetId}.strip.tmp.jpg`);
+
+  const existing = await fs.stat(filmstripPath).catch(() => null);
+  if (existing && existing.isFile() && existing.size >= 512) {
+    return {
+      filmstripPath,
+      frameCount,
+      frameWidth: FILMSTRIP_FRAME_W,
+      frameHeight: FILMSTRIP_FRAME_H,
+    };
+  }
+
+  const fpsExpr = (frameCount / safeDur).toFixed(4);
+  const vf = `fps=${fpsExpr},scale=${FILMSTRIP_FRAME_W}:${FILMSTRIP_FRAME_H}:force_original_aspect_ratio=increase,crop=${FILMSTRIP_FRAME_W}:${FILMSTRIP_FRAME_H},tile=${frameCount}x1`;
+
+  try {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        sourcePath,
+        "-vf",
+        vf,
+        "-frames:v",
+        "1",
+        "-q:v",
+        "6",
+        tmpPath,
+      ],
+      { timeout: 60000 }
+    );
+
+    const st = await fs.stat(tmpPath);
+    if (!st.isFile() || st.size < 512) {
+      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+      return {
+        filmstripPath: null,
+        frameCount: 0,
+        frameWidth: FILMSTRIP_FRAME_W,
+        frameHeight: FILMSTRIP_FRAME_H,
+      };
+    }
+
+    await fs.rename(tmpPath, filmstripPath);
+    return {
+      filmstripPath,
+      frameCount,
+      frameWidth: FILMSTRIP_FRAME_W,
+      frameHeight: FILMSTRIP_FRAME_H,
+    };
+  } catch {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    return {
+      filmstripPath: null,
+      frameCount: 0,
+      frameWidth: FILMSTRIP_FRAME_W,
+      frameHeight: FILMSTRIP_FRAME_H,
+    };
+  }
+}
+
+/**
+ * Extracts a single frame at timeSec into a PNG file atomically for Timeline Freeze Frame (F).
+ */
+export async function extractFreezeFramePng(params: {
+  sourcePath: string;
+  timeSec: number;
+  outPath: string;
+}): Promise<boolean> {
+  const { sourcePath, timeSec, outPath } = params;
+  await fs.mkdir(path.dirname(outPath), { recursive: true });
+  const tmpPath = `${outPath}.tmp.png`;
+  const safeSec = Math.max(0, Number.isFinite(timeSec) ? timeSec : 0);
+
+  try {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        safeSec.toFixed(3),
+        "-i",
+        sourcePath,
+        "-frames:v",
+        "1",
+        tmpPath,
+      ],
+      { timeout: 30000 }
+    );
+    const st = await fs.stat(tmpPath);
+    if (!st.isFile() || st.size < 128) {
+      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+      return false;
+    }
+    await fs.rename(tmpPath, outPath);
+    return true;
+  } catch {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    return false;
+  }
+}

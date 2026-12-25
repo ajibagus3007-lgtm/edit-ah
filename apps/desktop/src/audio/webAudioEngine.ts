@@ -6,9 +6,11 @@ import {
   evaluateClipAudioGainDbAtOffset,
   getActiveClipsAtTick,
   isTrackAudible,
+  MASTER_EQ_FREQS,
+  MasterGraphicEqConfig,
   ticksToSeconds,
 } from "@editah/core";
-import { getMediaStreamUrl } from "../api/engineClient";
+import { getMediaAudioStreamUrl } from "../api/engineClient";
 
 interface TrackAudioGraph {
   trackId: string;
@@ -23,8 +25,15 @@ interface TrackAudioGraph {
   duckGain: GainNode;
   panner: StereoPannerNode;
   analyser: AnalyserNode;
+  assetId: string | null;
   currentSrc: string | null;
   pendingSeekSec: number | null;
+  lastPlayAttemptMs: number;
+  lastSeekMs: number;
+  lastError: string | null;
+  isBuffering: boolean;
+  lastRackRef: AudioRackConfig | null;
+  lastPan: number | null;
 }
 
 export interface AudioTelemetry {
@@ -50,7 +59,10 @@ function linearToDb(lin: number): number {
 class EditAhWebAudioEngine {
   private ctx: AudioContext | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
+  private masterPreAmp: GainNode | null = null;
+  private masterEqNodes: BiquadFilterNode[] = [];
   private masterAnalyser: AnalyserNode | null = null;
+  private lastMasterEqRef: MasterGraphicEqConfig | null = null;
   private tracks = new Map<string, TrackAudioGraph>();
   private timeDomainBuf = new Float32Array(256);
   private masterTimeBuf = new Float32Array(512);
@@ -69,6 +81,18 @@ class EditAhWebAudioEngine {
       } catch {
         this.ctx = new AudioCtx();
       }
+      this.masterPreAmp = this.ctx.createGain();
+      this.masterPreAmp.gain.value = 1;
+
+      this.masterEqNodes = MASTER_EQ_FREQS.map((freqHz) => {
+        const bq = this.ctx!.createBiquadFilter();
+        bq.type = "peaking";
+        bq.frequency.value = freqHz;
+        bq.Q.value = 1.4;
+        bq.gain.value = 0;
+        return bq;
+      });
+
       this.masterLimiter = this.ctx.createDynamicsCompressor();
       this.masterLimiter.threshold.value = -1;
       this.masterLimiter.knee.value = 0;
@@ -80,6 +104,12 @@ class EditAhWebAudioEngine {
       this.masterAnalyser.fftSize = 512;
       this.masterAnalyser.smoothingTimeConstant = 0.72;
 
+      let mCursor: AudioNode = this.masterPreAmp;
+      for (const node of this.masterEqNodes) {
+        mCursor.connect(node);
+        mCursor = node;
+      }
+      mCursor.connect(this.masterLimiter);
       this.masterLimiter.connect(this.masterAnalyser);
       this.masterAnalyser.connect(this.ctx.destination);
     }
@@ -148,7 +178,7 @@ class EditAhWebAudioEngine {
     trackGain.connect(duckGain);
     duckGain.connect(panner);
     panner.connect(analyser);
-    analyser.connect(this.masterLimiter);
+    analyser.connect(this.masterPreAmp ?? this.masterLimiter);
 
     const graph: TrackAudioGraph = {
       trackId,
@@ -163,19 +193,55 @@ class EditAhWebAudioEngine {
       duckGain,
       panner,
       analyser,
+      assetId: null,
       currentSrc: null,
       pendingSeekSec: null,
+      lastPlayAttemptMs: 0,
+      lastSeekMs: 0,
+      lastError: null,
+      isBuffering: false,
+      lastRackRef: null,
+      lastPan: null,
     };
-    audioEl.addEventListener("loadedmetadata", () => {
-      if (graph.pendingSeekSec !== null) {
-        const t = graph.pendingSeekSec;
+
+    const flushPendingSeek = () => {
+      graph.isBuffering = false;
+      graph.lastError = null;
+      if (graph.pendingSeekSec !== null && audioEl.readyState >= 1) {
+        const target = Math.max(
+          0,
+          Number.isFinite(audioEl.duration) && audioEl.duration > 0
+            ? Math.min(audioEl.duration - 0.01, graph.pendingSeekSec)
+            : graph.pendingSeekSec
+        );
         graph.pendingSeekSec = null;
-        try {
-          audioEl.currentTime = t;
-        } catch {
-          // ignore
+        if (Math.abs(audioEl.currentTime - target) > 0.03) {
+          try {
+            audioEl.currentTime = target;
+            graph.lastSeekMs = performance.now();
+          } catch {
+            graph.pendingSeekSec = target;
+          }
         }
       }
+    };
+
+    audioEl.addEventListener("loadedmetadata", flushPendingSeek);
+    audioEl.addEventListener("canplay", flushPendingSeek);
+    audioEl.addEventListener("playing", () => {
+      graph.isBuffering = false;
+      graph.lastError = null;
+    });
+    audioEl.addEventListener("waiting", () => {
+      graph.isBuffering = true;
+    });
+    audioEl.addEventListener("error", () => {
+      const code = audioEl.error?.code ?? 0;
+      graph.isBuffering = false;
+      graph.lastError =
+        code === 3 || code === 4
+          ? "Codec audio sumber sedang disiapkan ke .m4a..."
+          : "Stream audio gagal dimuat.";
     });
     this.tracks.set(trackId, graph);
     return graph;
@@ -231,7 +297,8 @@ class EditAhWebAudioEngine {
     project: EditAhProject,
     playheadTicks: number,
     isPlaying: boolean,
-    playbackRate: number
+    playbackRate: number,
+    audioProxyRevs?: Record<string, number>
   ): void {
     const audioTracks = project.tracks.filter((t) => t.kind === "audio");
     if (audioTracks.length === 0) return;
@@ -254,42 +321,85 @@ class EditAhWebAudioEngine {
     }
 
     const now = ctx.currentTime;
+    const nowMs = performance.now();
     let dialogueRms = 0;
+
+    // Sync 12-band Master Graphic EQ only on config reference change
+    const masterEq = project.settings.masterEq;
+    if (this.lastMasterEqRef !== (masterEq ?? null) && this.masterPreAmp) {
+      this.lastMasterEqRef = masterEq ?? null;
+      const enabled = Boolean(masterEq?.enabled);
+      const preLin = enabled ? dbToLinear(Math.min(12, Math.max(-12, masterEq?.preAmpDb ?? 0))) : 1;
+      this.masterPreAmp.gain.setTargetAtTime(preLin, now, 0.02);
+      for (let i = 0; i < this.masterEqNodes.length; i++) {
+        const gain = enabled ? Math.min(12, Math.max(-12, masterEq?.bandsDb?.[i] ?? 0)) : 0;
+        this.masterEqNodes[i].gain.setTargetAtTime(gain, now, 0.02);
+      }
+    }
 
     for (const track of audioTracks) {
       const graph = this.ensureTrackGraph(track.id, track.role);
       if (!graph) continue;
 
       const rack = track.audioRack ?? createDefaultAudioRack();
-      this.applyRackToGraph(graph, rack, ctx);
-      graph.panner.pan.setTargetAtTime(Math.min(1, Math.max(-1, track.pan)), now, 0.02);
+      if (graph.lastRackRef !== rack) {
+        graph.lastRackRef = rack;
+        this.applyRackToGraph(graph, rack, ctx);
+      }
+      const clampedPan = Math.min(1, Math.max(-1, track.pan));
+      if (graph.lastPan !== clampedPan) {
+        graph.lastPan = clampedPan;
+        graph.panner.pan.setTargetAtTime(clampedPan, now, 0.02);
+      }
 
       const audible = isTrackAudible(project, track);
       const active = audible ? activeByTrack.get(track.id) : undefined;
       if (!active) {
         graph.trackGain.gain.setTargetAtTime(0, now, 0.015);
+        graph.isBuffering = false;
         if (!graph.audioEl.paused) graph.audioEl.pause();
         continue;
       }
 
-      const srcUrl = getMediaStreamUrl(active.clip.assetId);
+      const audioRev = audioProxyRevs?.[active.clip.assetId];
+      const srcUrl = getMediaAudioStreamUrl(active.clip.assetId, audioRev);
+      const targetTime = Math.max(0, active.sourceTimeSec);
+
       if (graph.currentSrc !== srcUrl) {
         graph.currentSrc = srcUrl;
-        graph.audioEl.src = srcUrl;
-      }
-
-      const targetTime = active.sourceTimeSec;
-      if (graph.audioEl.readyState < 1) {
+        graph.assetId = active.clip.assetId;
+        graph.lastError = null;
+        graph.isBuffering = true;
         graph.pendingSeekSec = targetTime;
-      } else if (Math.abs(graph.audioEl.currentTime - targetTime) > (isPlaying ? 0.22 : 0.05)) {
-        try {
-          graph.audioEl.currentTime = targetTime;
-        } catch {
-          graph.pendingSeekSec = targetTime;
+        graph.lastSeekMs = nowMs;
+        graph.lastPlayAttemptMs = 0;
+        graph.audioEl.src = srcUrl;
+      } else if (graph.audioEl.readyState < 1) {
+        graph.pendingSeekSec = targetTime;
+      } else if (!graph.audioEl.seeking) {
+        const safeTarget =
+          Number.isFinite(graph.audioEl.duration) && graph.audioEl.duration > 0
+            ? Math.min(graph.audioEl.duration - 0.01, targetTime)
+            : targetTime;
+        const drift = Math.abs(graph.audioEl.currentTime - safeTarget);
+        // Prevent 60 Hz re-seek storms on long-duration streams during playback
+        const shouldSeek = isPlaying
+          ? graph.audioEl.readyState >= 2 && drift > 0.45 && nowMs - graph.lastSeekMs > 900
+          : drift > 0.06;
+        if (shouldSeek) {
+          try {
+            graph.audioEl.currentTime = safeTarget;
+            graph.lastSeekMs = nowMs;
+          } catch {
+            graph.pendingSeekSec = safeTarget;
+          }
         }
       }
 
-      graph.audioEl.playbackRate = Math.min(4, Math.max(0.25, active.clip.speed));
+      const nextRate = Math.min(4, Math.max(0.25, active.clip.speed));
+      if (Math.abs(graph.audioEl.playbackRate - nextRate) > 0.01) {
+        graph.audioEl.playbackRate = nextRate;
+      }
 
       const offsetTicks = Math.max(0, playheadTicks - active.clip.timelineStartTicks);
       const envGainDb = evaluateClipAudioGainDbAtOffset(active.clip, offsetTicks);
@@ -311,7 +421,21 @@ class EditAhWebAudioEngine {
       graph.trackGain.gain.setTargetAtTime(combinedLin, now, 0.015);
 
       if (isPlaying && playbackRate > 0 && combinedLin > 0.001) {
-        if (graph.audioEl.paused) void graph.audioEl.play().catch(() => undefined);
+        if (
+          graph.audioEl.paused &&
+          graph.audioEl.readyState >= 2 &&
+          nowMs - graph.lastPlayAttemptMs > 400
+        ) {
+          graph.lastPlayAttemptMs = nowMs;
+          void graph.audioEl.play().catch((err: unknown) => {
+            const name = err instanceof Error ? err.name : "";
+            if (name === "AbortError") return;
+            graph.lastError =
+              name === "NotAllowedError"
+                ? "Klik Play untuk mengaktifkan audio browser."
+                : "Audio belum bisa diputar; menunggu konversi .m4a.";
+          });
+        }
       } else if (!graph.audioEl.paused) {
         graph.audioEl.pause();
       }
@@ -344,6 +468,109 @@ class EditAhWebAudioEngine {
         graph.duckGain.gain.setTargetAtTime(1, now, 0.02);
       }
     }
+  }
+
+  public getMasterClockTimelineTicks(
+    project: EditAhProject,
+    currentTicks: number,
+    playbackRate: number
+  ): number | null {
+    if (Math.abs(playbackRate - 1) >= 0.01) return null;
+    const activeFrames = getActiveClipsAtTick(project, currentTicks).filter(
+      (f) => f.track.kind === "audio" && !f.clip.audio.muted && isTrackAudible(project, f.track)
+    );
+    if (activeFrames.length === 0) return null;
+
+    // Prefer dialogue track as master audio clock, then music
+    activeFrames.sort((a, b) => {
+      const rank = (role: TrackAudioGraph["role"]) =>
+        role === "dialogue" ? 0 : role === "music" ? 1 : 2;
+      return rank(a.track.role) - rank(b.track.role);
+    });
+
+    for (const frame of activeFrames) {
+      const graph = this.tracks.get(frame.track.id);
+      if (!graph) continue;
+      const el = graph.audioEl;
+      if (
+        el.paused ||
+        el.seeking ||
+        el.readyState < 2 ||
+        graph.assetId !== frame.clip.assetId ||
+        !Number.isFinite(el.currentTime)
+      ) {
+        continue;
+      }
+      const srcSec = el.currentTime;
+      const clipOffsetSec =
+        (srcSec - ticksToSeconds(frame.clip.sourceInTicks)) / Math.max(0.25, frame.clip.speed);
+      const clockTicks = Math.round(frame.clip.timelineStartTicks + clipOffsetSec * 240_000);
+      const clipEnd = frame.clip.timelineStartTicks + frame.clip.durationTicks;
+      if (
+        clockTicks >= frame.clip.timelineStartTicks &&
+        clockTicks <= clipEnd &&
+        Math.abs(clockTicks - currentTicks) <= 144_000 &&
+        clockTicks >= currentTicks - 4000
+      ) {
+        return clockTicks;
+      }
+    }
+    return null;
+  }
+
+  public getPlaybackStatus(): { error: string | null; buffering: boolean } {
+    let error: string | null = null;
+    let buffering = false;
+    for (const graph of this.tracks.values()) {
+      if (!graph.currentSrc) continue;
+      if (graph.lastError && !error) error = graph.lastError;
+      if (graph.isBuffering) buffering = true;
+    }
+    return { error, buffering };
+  }
+
+  public disposeAsset(assetId: string): void {
+    for (const graph of this.tracks.values()) {
+      if (graph.assetId === assetId) {
+        graph.assetId = null;
+        graph.currentSrc = null;
+        graph.pendingSeekSec = null;
+        graph.lastError = null;
+        graph.isBuffering = false;
+        try {
+          graph.audioEl.pause();
+          graph.audioEl.removeAttribute("src");
+          graph.audioEl.load();
+        } catch {
+          // ignore teardown errors
+        }
+      }
+    }
+  }
+
+  public disposeAll(): void {
+    for (const graph of this.tracks.values()) {
+      graph.assetId = null;
+      graph.currentSrc = null;
+      graph.pendingSeekSec = null;
+      graph.lastError = null;
+      graph.isBuffering = false;
+      try {
+        graph.audioEl.pause();
+        graph.audioEl.removeAttribute("src");
+        graph.audioEl.load();
+      } catch {
+        // ignore teardown errors
+      }
+    }
+  }
+
+  public getMasterFftBins(): Uint8Array {
+    if (!this.ctx || !this.masterAnalyser || this.ctx.state !== "running") {
+      return EMPTY_BINS;
+    }
+    this.masterAnalyser.getByteFrequencyData(this.masterFreqBuf);
+    return this.masterFreqBuf;
   }
 
   public getTelemetry(selectedTrackId: string): AudioTelemetry {

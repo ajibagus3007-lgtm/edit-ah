@@ -12,12 +12,11 @@ import {
   AlertTriangle,
   Download,
   Film,
-  FolderOpen,
+  Layers,
   Link2,
   Music,
   Plus,
   Scissors,
-  Settings2,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -28,6 +27,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import {
+  exportTimelineHandoff,
   fetchMediaStatus,
   generateSampleMusic,
   generateSampleVideo,
@@ -45,11 +45,14 @@ import { RoughCutPanel } from "./RoughCutPanel";
 
 export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean } = {}) {
   const leftTab = useEditorStore((s) => s.leftTab);
+  const footageSubTab = useEditorStore((s) => s.footageSubTab);
   const project = useEditorStore((s) => s.history.present);
   const disk = useEditorStore((s) => s.disk);
   const hardware = useEditorStore((s) => s.hardware);
 
   const setLeftTab = useEditorStore((s) => s.setLeftTab);
+  const setFootageSubTab = useEditorStore((s) => s.setFootageSubTab);
+  const setExportModalOpen = useEditorStore((s) => s.setExportModalOpen);
   const importAsset = useEditorStore((s) => s.importAsset);
   const importAssetAtStart = useEditorStore((s) => s.importAssetAtStart);
   const addAssetOnTimeline = useEditorStore((s) => s.addAssetOnTimeline);
@@ -95,13 +98,13 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
   };
 
   useEffect(() => {
-    if (leftTab === "media") {
+    if (leftTab === "footage") {
       void refreshMediaStatus();
     }
   }, [leftTab, assetsKey]);
 
   useEffect(() => {
-    if (leftTab !== "project") return;
+    if (leftTab !== "render") return;
     fetch("/api/mobile/companion-info")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -120,7 +123,8 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
       replaceLoadedProject(res.project);
       const missingCount = res.missingAssetIds?.length ?? 0;
       if (missingCount > 0) {
-        setLeftTab("media");
+        setLeftTab("footage");
+        setFootageSubTab("media");
         setToast({
           kind: "info",
           text: `Proyek diimpor. ${missingCount} media offline siap di-Relink di tab Media.`,
@@ -245,12 +249,11 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
   const cachePct = Math.min(100, Math.round((cacheUsedMb / Math.max(1, cacheLimitMb)) * 100));
 
   const tabs: Array<{ id: LeftTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: "media", label: "Media", icon: FolderOpen },
-    { id: "roughcut", label: "Cut", icon: Scissors },
-    { id: "captions", label: "Teks", icon: Type },
-    { id: "creative", label: "Efek", icon: Sparkles },
-    { id: "audio", label: "Audio", icon: Volume2 },
-    { id: "project", label: "Set", icon: Settings2 },
+    { id: "footage", label: "Footage", icon: Film },
+    { id: "text", label: "Teks", icon: Type },
+    { id: "visual", label: "Visual", icon: Layers },
+    { id: "audio", label: "Suara", icon: Volume2 },
+    { id: "render", label: "Render", icon: SlidersHorizontal },
   ];
 
   return (
@@ -259,7 +262,7 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
       className={
         mobileSheet
           ? "flex h-full w-full flex-col min-h-0"
-          : "flex h-full w-full md:w-[296px] shrink-0 flex-col border-b md:border-b-0 md:border-r min-h-0"
+          : "flex h-full w-full md:w-[324px] shrink-0 flex-col border-b md:border-b-0 md:border-r min-h-0"
       }
       style={{
         backgroundColor: "var(--bg-panel)",
@@ -270,7 +273,7 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
       {!mobileSheet && (
         <nav
           aria-label="Navigasi panel alat"
-          className="grid grid-cols-6 border-b shrink-0"
+          className="grid grid-cols-5 border-b shrink-0"
           style={{ borderColor: "var(--border)" }}
         >
           {tabs.map((tab) => {
@@ -297,9 +300,51 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
         </nav>
       )}
 
-      {/* Scrollable panel body */}
+      {/* Teks tab uses flush vertical sub-rail + scrollable content */}
+      {leftTab === "text" ? (
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <CaptionPanel />
+        </div>
+      ) : (
+      /* Scrollable panel body */
       <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
-        {leftTab === "media" && (
+        {leftTab === "footage" && (
+          <div className="space-y-3">
+            <div
+              className="grid grid-cols-2 gap-1 rounded-md border p-0.5"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border)" }}
+            >
+              <button
+                type="button"
+                data-testid="footage-subtab-media"
+                onClick={() => setFootageSubTab("media")}
+                className="flex h-7 items-center justify-center gap-1 rounded text-[11px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: footageSubTab === "media" ? "var(--accent-soft)" : "transparent",
+                  color: footageSubTab === "media" ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                <Film className="h-3 w-3" aria-hidden="true" />
+                <span>Media ({assets.length})</span>
+              </button>
+              <button
+                type="button"
+                data-testid="footage-subtab-cut"
+                onClick={() => setFootageSubTab("cut")}
+                className="flex h-7 items-center justify-center gap-1 rounded text-[11px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: footageSubTab === "cut" ? "var(--accent-soft)" : "transparent",
+                  color: footageSubTab === "cut" ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                <Scissors className="h-3 w-3" aria-hidden="true" />
+                <span>Auto Cut</span>
+              </button>
+            </div>
+
+            {footageSubTab === "cut" ? (
+              <RoughCutPanel />
+            ) : (
           <div
             className="space-y-3"
             onDragEnter={(e) => {
@@ -530,11 +575,11 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
               </ul>
             )}
           </div>
+            )}
+          </div>
         )}
 
-        {leftTab === "roughcut" && <RoughCutPanel />}
-        {leftTab === "captions" && <CaptionPanel />}
-        {leftTab === "creative" && <CreativeFxPanel />}
+        {leftTab === "visual" && <CreativeFxPanel />}
 
         {leftTab === "audio" && (
           <div className="space-y-3">
@@ -836,8 +881,82 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
           </div>
         )}
 
-        {leftTab === "project" && (
+        {leftTab === "render" && (
           <div className="space-y-3">
+            <div
+              className="rounded-lg border p-3 space-y-2"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--accent)",
+              }}
+            >
+              <p className="text-xs font-bold">Ekspor Video MP4</p>
+              <p className="text-[11px] leading-snug" style={{ color: "var(--text-secondary)" }}>
+                Render memakai file sumber asli (tidak terpengaruh pilihan resolusi playback preview).
+              </p>
+              <button
+                type="button"
+                onClick={() => setExportModalOpen(true)}
+                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-md text-xs font-bold transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-ink)",
+                }}
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Buka Pengaturan Ekspor</span>
+              </button>
+            </div>
+
+            <div
+              data-testid="nle-handoff-card"
+              className="rounded-lg border p-2.5 space-y-2"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border)",
+              }}
+            >
+              <p className="text-xs font-semibold">Kirim Timeline ke Software Lain</p>
+              <p className="text-[10px] leading-snug" style={{ color: "var(--text-muted)" }}>
+                Ekspor susunan potongan V1 Utama untuk dilanjutkan di Premiere Pro, DaVinci Resolve, atau Final Cut Pro.
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(["edl", "fcpxml"] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    data-testid={`export-handoff-${fmt}`}
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const out = await exportTimelineHandoff(project, fmt);
+                        const blob = new Blob([out.content], { type: out.mimeType });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = out.fileName;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        setToast({ kind: "success", text: `File ${out.fileName} diunduh.` });
+                      } catch (err) {
+                        setToast({
+                          kind: "error",
+                          text: err instanceof Error ? err.message : "Gagal mengekspor timeline.",
+                        });
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="flex h-8 items-center justify-center gap-1 rounded-md border text-[11px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                    style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+                  >
+                    <Download className="h-3 w-3" aria-hidden="true" />
+                    <span>{fmt === "edl" ? ".EDL" : ".FCPXML"}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
             <div
               className="rounded-lg border p-2.5 space-y-2.5"
               style={{
@@ -1147,6 +1266,7 @@ export function LeftToolPanel({ mobileSheet = false }: { mobileSheet?: boolean }
           </div>
         )}
       </div>
+      )}
     </aside>
   );
 }

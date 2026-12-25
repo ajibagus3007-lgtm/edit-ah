@@ -5,6 +5,8 @@ export interface VideoDeck {
   isProxy: boolean;
   video: HTMLVideoElement;
   pendingSeekSec: number | null;
+  lastSeekMs: number;
+  lastPlayAttemptMs: number;
   lastUsedMs: number;
   lastError: string | null;
   ready: boolean;
@@ -77,6 +79,8 @@ class VideoDeckPool {
       isProxy,
       video,
       pendingSeekSec: null,
+      lastSeekMs: 0,
+      lastPlayAttemptMs: 0,
       lastUsedMs: performance.now(),
       lastError: null,
       ready: false,
@@ -95,6 +99,7 @@ class VideoDeckPool {
         if (Math.abs(video.currentTime - target) > 0.02) {
           try {
             video.currentTime = target;
+            deck.lastSeekMs = performance.now();
           } catch {
             deck.pendingSeekSec = target;
           }
@@ -123,7 +128,8 @@ class VideoDeckPool {
     effectiveRate: number
   ): void {
     const v = deck.video;
-    deck.lastUsedMs = performance.now();
+    const nowMs = performance.now();
+    deck.lastUsedMs = nowMs;
     const safeTarget = Math.max(
       0,
       Number.isFinite(v.duration) && v.duration > 0
@@ -133,11 +139,15 @@ class VideoDeckPool {
 
     if (v.readyState < 1) {
       deck.pendingSeekSec = safeTarget;
-    } else {
+    } else if (!v.seeking) {
       const drift = Math.abs(v.currentTime - safeTarget);
-      if (drift > (isPlaying ? 0.22 : 0.03)) {
+      const shouldSeek = isPlaying
+        ? drift > 0.38 && nowMs - deck.lastSeekMs > 700
+        : drift > 0.03;
+      if (shouldSeek) {
         try {
           v.currentTime = safeTarget;
+          deck.lastSeekMs = nowMs;
         } catch {
           deck.pendingSeekSec = safeTarget;
         }
@@ -151,7 +161,8 @@ class VideoDeckPool {
     v.muted = true;
 
     if (isPlaying && effectiveRate > 0) {
-      if (v.paused && v.readyState >= 1) {
+      if (v.paused && v.readyState >= 2 && nowMs - deck.lastPlayAttemptMs > 350) {
+        deck.lastPlayAttemptMs = nowMs;
         v.play().catch(() => undefined);
       }
     } else if (!v.paused) {

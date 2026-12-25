@@ -9,11 +9,17 @@ import {
   Track,
 } from "@editah/core";
 import {
+  Camera,
+  ClipboardPaste,
+  Copy,
+  Eye,
+  EyeOff,
   Link2Off,
   Lock,
   Magnet,
   MousePointer2,
   Scissors,
+  Snowflake,
   Trash2,
   Unlock,
   Volume2,
@@ -23,10 +29,18 @@ import {
 } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
 import { eventHasFiles, importDroppedFiles } from "../lib/mediaDrop";
+import { FILMSTRIP_FRAME_H, FILMSTRIP_FRAME_W, filmstripCache } from "../preview/filmstripCache";
+import { MasterPeakMeter } from "./MasterPeakMeter";
 
 const RULER_HEIGHT = 24;
+const CAMERA_LANE_H = 26;
+const CAPTION_LANE_H = 28;
+const LANE_GAP = 4;
 const TRACK_HEIGHT = 44;
 const TRACK_GAP = 4;
+const CAMERA_LANE_Y = RULER_HEIGHT + 4;
+const CAPTION_LANE_Y = CAMERA_LANE_Y + CAMERA_LANE_H + LANE_GAP;
+const TRACKS_TOP = CAPTION_LANE_Y + CAPTION_LANE_H + LANE_GAP;
 const HANDLE_PX = 8;
 
 type DragState =
@@ -62,7 +76,6 @@ export function CanvasTimeline() {
   const project = useEditorStore((s) => s.history.present);
   const waveforms = useEditorStore((s) => s.waveforms);
   const theme = useEditorStore((s) => s.theme);
-  const playheadTicks = useEditorStore((s) => s.playheadTicks);
   const zoomPxPerSec = useEditorStore((s) => s.zoomPxPerSec);
   const activeTool = useEditorStore((s) => s.activeTool);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
@@ -79,18 +92,37 @@ export function CanvasTimeline() {
   const rippleTrim = useEditorStore((s) => s.rippleTrim);
   const toggleLinkSelected = useEditorStore((s) => s.toggleLinkSelected);
   const removeClip = useEditorStore((s) => s.removeClip);
+  const duplicateSelectedClip = useEditorStore((s) => s.duplicateSelectedClip);
+  const copySelectedClip = useEditorStore((s) => s.copySelectedClip);
+  const pasteCopiedClip = useEditorStore((s) => s.pasteCopiedClip);
+  const matchEndToPlayhead = useEditorStore((s) => s.matchEndToPlayhead);
+  const freezeFrameAtPlayhead = useEditorStore((s) => s.freezeFrameAtPlayhead);
+  const copiedClip = useEditorStore((s) => s.copiedClip);
   const trimClip = useEditorStore((s) => s.trimClip);
   const moveClipTo = useEditorStore((s) => s.moveClipTo);
   const updateTrack = useEditorStore((s) => s.updateTrack);
+  const updateCaptions = useEditorStore((s) => s.updateCaptions);
+  const setLeftTab = useEditorStore((s) => s.setLeftTab);
+  const setRightPanelTab = useEditorStore((s) => s.setRightPanelTab);
   const upsertAudioKeyframe = useEditorStore((s) => s.upsertAudioKeyframe);
   const importAssetAtStart = useEditorStore((s) => s.importAssetAtStart);
   const setToast = useEditorStore((s) => s.setToast);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const playheadElRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const [viewportW, setViewportW] = useState(800);
   const [dragOverTimeline, setDragOverTimeline] = useState(false);
+  const [filmstripTick, setFilmstripTick] = useState(0);
+
+  const captionBeats = buildActiveCaptionBeats(project);
+  const videoClipCount = project.tracks
+    .filter((t) => t.kind === "video")
+    .reduce((sum, t) => sum + t.clips.length, 0);
+  const audioClipCount = project.tracks
+    .filter((t) => t.kind === "audio")
+    .reduce((sum, t) => sum + t.clips.length, 0);
 
   const totalSec = Math.max(
     12,
@@ -98,7 +130,7 @@ export function CanvasTimeline() {
   );
   const canvasW = Math.max(viewportW, Math.ceil(totalSec * zoomPxPerSec));
   const canvasH =
-    RULER_HEIGHT + project.tracks.length * (TRACK_HEIGHT + TRACK_GAP) + 8;
+    TRACKS_TOP + project.tracks.length * (TRACK_HEIGHT + TRACK_GAP) + 8;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -119,8 +151,12 @@ export function CanvasTimeline() {
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(canvasW * dpr);
-    canvas.height = Math.round(canvasH * dpr);
+    const targetW = Math.round(canvasW * dpr);
+    const targetH = Math.round(canvasH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const cs = getComputedStyle(document.documentElement);
@@ -195,9 +231,94 @@ export function CanvasTimeline() {
       }
     }
 
+    // Lane 1: Kamera (motion ranges + transform keyframe diamonds)
+    ctx.fillStyle = colPanel;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(0, CAMERA_LANE_Y, canvasW, CAMERA_LANE_H);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = colBorder;
+    ctx.beginPath();
+    ctx.moveTo(0, CAMERA_LANE_Y + CAMERA_LANE_H + 0.5);
+    ctx.lineTo(canvasW, CAMERA_LANE_Y + CAMERA_LANE_H + 0.5);
+    ctx.stroke();
+
+    for (const track of project.tracks) {
+      if (track.kind !== "video") continue;
+      for (const clip of track.clips) {
+        const isSel = clip.id === selectedClipId;
+        if (clip.motion && clip.motion.presetId !== "none") {
+          const mx = ticksToSeconds(clip.timelineStartTicks) * zoomPxPerSec;
+          const mw = Math.max(12, ticksToSeconds(clip.durationTicks) * zoomPxPerSec);
+          ctx.fillStyle = isSel ? "rgba(255, 107, 26, 0.22)" : "rgba(56, 189, 248, 0.16)";
+          ctx.beginPath();
+          ctx.roundRect(mx, CAMERA_LANE_Y + 4, mw, CAMERA_LANE_H - 8, 3);
+          ctx.fill();
+          if (mw > 44) {
+            ctx.fillStyle = "#38BDF8";
+            ctx.font = '600 9px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+            ctx.textBaseline = "middle";
+            ctx.fillText(clip.motion.presetId.replace(/-/g, " "), mx + 5, CAMERA_LANE_Y + CAMERA_LANE_H / 2);
+          }
+        }
+        for (const kf of clip.transform.keyframes ?? []) {
+          const kx = ticksToSeconds(clip.timelineStartTicks + kf.offsetTicks) * zoomPxPerSec;
+          const ky = CAMERA_LANE_Y + CAMERA_LANE_H / 2;
+          ctx.save();
+          ctx.fillStyle = isSel ? colAccent : "#38BDF8";
+          ctx.strokeStyle = "#0B0E11";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(kx, ky - 5.5);
+          ctx.lineTo(kx + 5.5, ky);
+          ctx.lineTo(kx, ky + 5.5);
+          ctx.lineTo(kx - 5.5, ky);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // Lane 2: Caption (clickable rounded beat pills)
+    ctx.fillStyle = colPanel;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(0, CAPTION_LANE_Y, canvasW, CAPTION_LANE_H);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = colBorder;
+    ctx.beginPath();
+    ctx.moveTo(0, CAPTION_LANE_Y + CAPTION_LANE_H + 0.5);
+    ctx.lineTo(canvasW, CAPTION_LANE_Y + CAPTION_LANE_H + 0.5);
+    ctx.stroke();
+
+    const capEnabled = Boolean(project.captions?.enabled);
+    for (const beat of captionBeats) {
+      const bx = ticksToSeconds(beat.startTicks) * zoomPxPerSec;
+      const bw = Math.max(18, ticksToSeconds(beat.endTicks - beat.startTicks) * zoomPxPerSec - 2);
+      const by = CAPTION_LANE_Y + 3;
+      const bh = CAPTION_LANE_H - 6;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 4);
+      ctx.fillStyle = capEnabled ? "rgba(59, 130, 246, 0.28)" : "rgba(148, 163, 184, 0.14)";
+      ctx.fill();
+      ctx.strokeStyle = capEnabled ? "#60A5FA" : "rgba(148, 163, 184, 0.4)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.clip();
+
+      const label = beat.words.map((w) => w.text).join(" ");
+      ctx.fillStyle = capEnabled ? "#E2E8F0" : colMuted;
+      ctx.font = '600 9px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, bx + 5, by + bh / 2);
+      ctx.restore();
+    }
+
     // Tracks
     project.tracks.forEach((track, tIdx) => {
-      const ty = RULER_HEIGHT + 4 + tIdx * (TRACK_HEIGHT + TRACK_GAP);
+      const ty = TRACKS_TOP + tIdx * (TRACK_HEIGHT + TRACK_GAP);
       ctx.fillStyle = colPanel;
       ctx.globalAlpha = track.muted ? 0.42 : 0.72;
       ctx.fillRect(0, ty, canvasW, TRACK_HEIGHT);
@@ -216,17 +337,21 @@ export function CanvasTimeline() {
         const ch = TRACK_HEIGHT - 6;
         const isSelected = clip.id === selectedClipId;
 
-        const baseColor =
-          clip.kind === "audio"
+        const isTextSfx = clip.kind === "audio" && clip.label.startsWith("SFX Teks:");
+        const baseColor = isTextSfx
+          ? "#15803d"
+          : clip.kind === "audio"
             ? colAudio
             : clip.kind === "image"
               ? colImage
               : colVideo;
         const strokeColor = isSelected
           ? colAccent
-          : clip.kind === "audio"
-            ? colAudioBorder
-            : colVideoBorder;
+          : isTextSfx
+            ? "#4ade80"
+            : clip.kind === "audio"
+              ? colAudioBorder
+              : colVideoBorder;
 
         // Rounded clip rectangle (4px radius)
         ctx.save();
@@ -236,6 +361,42 @@ export function CanvasTimeline() {
         ctx.globalAlpha = track.muted || clip.audio.muted ? 0.45 : 0.92;
         ctx.fill();
         ctx.clip();
+
+        // Draw real filmstrip thumbnails inside video clips
+        if (clip.kind === "video") {
+          const asset = project.assets[clip.assetId];
+          const strip = filmstripCache.getStrip(clip.assetId, () => {
+            setFilmstripTick((v) => v + 1);
+          });
+          if (strip && asset && asset.durationTicks > 0) {
+            const tileH = ch;
+            const tileW = Math.max(24, Math.round(tileH * (FILMSTRIP_FRAME_W / FILMSTRIP_FRAME_H)));
+            const startRatio = clip.sourceInTicks / asset.durationTicks;
+            const endRatio = clip.sourceOutTicks / asset.durationTicks;
+            const tileCount = Math.max(1, Math.ceil(cw / tileW));
+            for (let i = 0; i < tileCount; i++) {
+              const r = startRatio + ((endRatio - startRatio) * (i + 0.5)) / tileCount;
+              const frameIdx = Math.min(
+                strip.frameCount - 1,
+                Math.max(0, Math.floor(r * strip.frameCount))
+              );
+              ctx.drawImage(
+                strip.img,
+                frameIdx * FILMSTRIP_FRAME_W,
+                0,
+                FILMSTRIP_FRAME_W,
+                FILMSTRIP_FRAME_H,
+                cx + i * tileW,
+                cy,
+                tileW,
+                tileH
+              );
+            }
+            // Subtle bottom/top scrim so label stays sharp over bright frames
+            ctx.fillStyle = "rgba(0,0,0,0.22)";
+            ctx.fillRect(cx, cy, cw, ch);
+          }
+        }
 
         // Draw real PCM waveform peaks inside audio clips
         if (clip.kind === "audio") {
@@ -369,26 +530,34 @@ export function CanvasTimeline() {
         }
       }
     });
+  }, [project, waveforms, theme, zoomPxPerSec, selectedClipId, safeSnapTicks, canvasW, canvasH, totalSec, filmstripTick]);
 
-    // Playhead indicator
-    const px = Math.round(ticksToSeconds(playheadTicks) * zoomPxPerSec) + 0.5;
-    ctx.strokeStyle = colAccent;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(px, 0);
-    ctx.lineTo(px, canvasH);
-    ctx.stroke();
+  // Imperative DOM playhead needle synced at 60fps with ZERO React re-renders or canvas redraws
+  useEffect(() => {
+    const syncNeedle = (ticks: number, isPlaying: boolean) => {
+      const el = playheadElRef.current;
+      const px = Math.round(ticksToSeconds(ticks) * zoomPxPerSec);
+      if (el) {
+        el.style.transform = `translate3d(${px}px, 0, 0)`;
+      }
+      const scroller = scrollRef.current;
+      if (isPlaying && scroller) {
+        const rightEdge = scroller.scrollLeft + scroller.clientWidth;
+        if (px > rightEdge - 24 || px < scroller.scrollLeft) {
+          scroller.scrollLeft = Math.max(0, px - Math.round(scroller.clientWidth * 0.2));
+        }
+      }
+    };
 
-    ctx.fillStyle = colAccent;
-    ctx.beginPath();
-    ctx.moveTo(px - 6, 0);
-    ctx.lineTo(px + 6, 0);
-    ctx.lineTo(px + 6, 8);
-    ctx.lineTo(px, 14);
-    ctx.lineTo(px - 6, 8);
-    ctx.closePath();
-    ctx.fill();
-  }, [project, waveforms, theme, playheadTicks, zoomPxPerSec, selectedClipId, safeSnapTicks, canvasW, canvasH, totalSec]);
+    const initial = useEditorStore.getState();
+    syncNeedle(initial.playheadTicks, false);
+
+    return useEditorStore.subscribe((state, prev) => {
+      if (state.playheadTicks !== prev.playheadTicks) {
+        syncNeedle(state.playheadTicks, state.isPlaying);
+      }
+    });
+  }, [zoomPxPerSec]);
 
   const getCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -396,8 +565,8 @@ export function CanvasTimeline() {
   };
 
   const hitTestClip = (x: number, y: number): { track: Track; clip: TimelineClip; edge: "start" | "end" | "body" } | null => {
-    if (y < RULER_HEIGHT + 4) return null;
-    const tIdx = Math.floor((y - (RULER_HEIGHT + 4)) / (TRACK_HEIGHT + TRACK_GAP));
+    if (y < TRACKS_TOP) return null;
+    const tIdx = Math.floor((y - TRACKS_TOP) / (TRACK_HEIGHT + TRACK_GAP));
     const track = project.tracks[tIdx];
     if (!track) return null;
 
@@ -416,7 +585,7 @@ export function CanvasTimeline() {
 
   const getSnapTick = (rawTicks: number, excludeClipId?: string): number => {
     if (!snapEnabled) return rawTicks;
-    const candidates: number[] = [0, playheadTicks, ...safeSnapTicks];
+    const candidates: number[] = [0, useEditorStore.getState().playheadTicks, ...safeSnapTicks];
     for (const t of project.tracks) {
       for (const c of t.clips) {
         if (c.id === excludeClipId) continue;
@@ -438,6 +607,50 @@ export function CanvasTimeline() {
       return;
     }
 
+    // Lane 1: Kamera keyframe diamond jump/select
+    if (y >= CAMERA_LANE_Y && y < CAMERA_LANE_Y + CAMERA_LANE_H) {
+      let best: { clipId: string; tick: number; dist: number } | null = null;
+      for (const track of project.tracks) {
+        if (track.kind !== "video") continue;
+        for (const clip of track.clips) {
+          for (const kf of clip.transform.keyframes ?? []) {
+            const kfTick = clip.timelineStartTicks + kf.offsetTicks;
+            const kx = ticksToSeconds(kfTick) * zoomPxPerSec;
+            const d = Math.abs(x - kx);
+            if (d <= 10 && (!best || d < best.dist)) {
+              best = { clipId: clip.id, tick: kfTick, dist: d };
+            }
+          }
+        }
+      }
+      setPlaying(false);
+      if (best) {
+        selectClip(best.clipId);
+        setRightPanelTab("clip");
+        setPlayheadTicks(best.tick);
+      } else {
+        setPlayheadTicks(rawTicks);
+        dragRef.current = { kind: "scrub" };
+      }
+      return;
+    }
+
+    // Lane 2: Caption pill click -> jump playhead & open Teks panel
+    if (y >= CAPTION_LANE_Y && y < CAPTION_LANE_Y + CAPTION_LANE_H) {
+      const hitBeat = captionBeats.find(
+        (b) => rawTicks >= b.startTicks && rawTicks <= b.endTicks
+      );
+      setPlaying(false);
+      if (hitBeat) {
+        setPlayheadTicks(hitBeat.startTicks);
+        setLeftTab("text");
+      } else {
+        setPlayheadTicks(rawTicks);
+        dragRef.current = { kind: "scrub" };
+      }
+      return;
+    }
+
     const hit = hitTestClip(x, y);
     if (!hit) {
       selectClip(null);
@@ -456,7 +669,7 @@ export function CanvasTimeline() {
     // Audio clip rubber-band keyframe hit test & Ctrl+Click creation
     if (hit.clip.kind === "audio") {
       const tIdx = project.tracks.findIndex((t) => t.id === hit.track.id);
-      const cy = RULER_HEIGHT + 4 + tIdx * (TRACK_HEIGHT + TRACK_GAP) + 3;
+      const cy = TRACKS_TOP + tIdx * (TRACK_HEIGHT + TRACK_GAP) + 3;
       const ch = TRACK_HEIGHT - 6;
       const cx = ticksToSeconds(hit.clip.timelineStartTicks) * zoomPxPerSec;
       const kfs = hit.clip.audio.keyframes ?? [];
@@ -540,7 +753,7 @@ export function CanvasTimeline() {
   return (
     <section
       aria-label="Timeline editing multi-track"
-      className="flex h-[200px] md:h-[290px] shrink-0 flex-col border-t"
+      className="flex h-[215px] md:h-[310px] shrink-0 flex-col border-t"
       style={{
         backgroundColor: "var(--bg-panel)",
         borderColor: "var(--border)",
@@ -623,6 +836,68 @@ export function CanvasTimeline() {
 
           <button
             type="button"
+            data-testid="timeline-match-end-btn"
+            onClick={() => matchEndToPlayhead()}
+            title="Match End: potong akhir semua track ke playhead (Shift+W)"
+            className="hidden lg:inline-flex h-7 items-center rounded border px-2 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+          >
+            End
+          </button>
+
+          <button
+            type="button"
+            data-testid="timeline-freeze-btn"
+            onClick={() => void freezeFrameAtPlayhead()}
+            title="Freeze Frame 2 detik di playhead (F)"
+            aria-label="Freeze Frame"
+            className="inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+          >
+            <Snowflake className="h-3 w-3" aria-hidden="true" />
+            <span className="hidden xl:inline">Freeze</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="timeline-copy-btn"
+            disabled={!selectedClipId}
+            onClick={() => copySelectedClip()}
+            title="Salin klip (Ctrl+C)"
+            aria-label="Salin klip"
+            className="inline-flex h-7 w-7 items-center justify-center rounded border hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+          >
+            <Copy className="h-3 w-3" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="timeline-paste-btn"
+            disabled={!copiedClip}
+            onClick={() => pasteCopiedClip()}
+            title="Tempel klip di playhead (Ctrl+V)"
+            aria-label="Tempel klip"
+            className="inline-flex h-7 w-7 items-center justify-center rounded border hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+          >
+            <ClipboardPaste className="h-3 w-3" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="timeline-duplicate-btn"
+            disabled={!selectedClipId}
+            onClick={() => duplicateSelectedClip()}
+            title="Duplikat klip (Ctrl+D)"
+            className="hidden md:inline-flex h-7 items-center rounded border px-1.5 text-[10px] font-semibold hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+          >
+            Dup
+          </button>
+
+          <button
+            type="button"
             data-testid="timeline-unlink-btn"
             disabled={!selectedClipId}
             onClick={() => toggleLinkSelected()}
@@ -648,6 +923,14 @@ export function CanvasTimeline() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            data-testid="timeline-stats"
+            className="hidden sm:inline-block rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums whitespace-nowrap"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {videoClipCount} klip | {captionBeats.length} teks | {audioClipCount} suara
+          </span>
+
           <button
             type="button"
             onClick={toggleSnap}
@@ -703,7 +986,8 @@ export function CanvasTimeline() {
         </div>
       </div>
 
-      {/* Track Headers + Virtualized Canvas (shared vertical scroll so all 5 tracks stay aligned) */}
+      {/* Track Headers + Virtualized Canvas + Docked Vertical Master Peak Meter */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
       <div className="flex flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         {/* Track Labels */}
         <div
@@ -720,7 +1004,41 @@ export function CanvasTimeline() {
           >
             Track
           </div>
-          <div className="flex flex-col pt-1 gap-1">
+          {/* Lane 1 Header: Kamera */}
+          <div
+            className="mt-1 flex h-[26px] items-center gap-1.5 px-2"
+            style={{ borderBottom: "1px solid var(--border)" }}
+          >
+            <Camera className="h-3 w-3 shrink-0" style={{ color: "#38BDF8" }} aria-hidden="true" />
+            <span className="truncate text-[10px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+              Kamera
+            </span>
+          </div>
+          {/* Lane 2 Header: Caption */}
+          <div
+            className="mt-1 flex h-[28px] items-center justify-between gap-1 px-2"
+            style={{ borderBottom: "1px solid var(--border)" }}
+          >
+            <span className="truncate text-[10px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+              Caption
+            </span>
+            <button
+              type="button"
+              data-testid="timeline-caption-visibility-btn"
+              onClick={() => updateCaptions({ enabled: !project.captions.enabled })}
+              title={project.captions.enabled ? "Sembunyikan caption" : "Tampilkan caption"}
+              aria-label="Toggle visibilitas caption"
+              className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
+              style={{ color: project.captions.enabled ? "#60A5FA" : "var(--text-muted)" }}
+            >
+              {project.captions.enabled ? (
+                <Eye className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <EyeOff className="h-3 w-3" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+          <div className="flex flex-col mt-1 gap-1">
             {project.tracks.map((track) => (
               <div
                 key={track.id}
@@ -804,7 +1122,7 @@ export function CanvasTimeline() {
             const rawTicks = secondsToTicks(Math.max(0, relX / Math.max(10, zoomPxPerSec)));
             const snapCandidates = [
               0,
-              playheadTicks,
+              useEditorStore.getState().playheadTicks,
               ...safeSnapTicks,
               ...project.tracks.flatMap((t) =>
                 t.clips.flatMap((c) => [c.timelineStartTicks, c.timelineStartTicks + c.durationTicks])
@@ -839,22 +1157,46 @@ export function CanvasTimeline() {
               Lepas file untuk langsung menaruh klip di timeline
             </div>
           )}
-          <canvas
-            ref={canvasRef}
-            data-testid="timeline-canvas"
-            style={{
-              width: `${canvasW}px`,
-              height: `${canvasH}px`,
-              display: "block",
-              touchAction: "pan-x",
-              cursor: activeTool === "blade" ? "crosshair" : "pointer",
-            }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-          />
+          <div className="relative" style={{ width: `${canvasW}px`, height: `${canvasH}px` }}>
+            <canvas
+              ref={canvasRef}
+              data-testid="timeline-canvas"
+              style={{
+                width: `${canvasW}px`,
+                height: `${canvasH}px`,
+                display: "block",
+                touchAction: "pan-x",
+                cursor: activeTool === "blade" ? "crosshair" : "pointer",
+              }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+            />
+            <div
+              ref={playheadElRef}
+              data-testid="timeline-playhead"
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 bottom-0 z-10 will-change-transform"
+              style={{ width: "2px", marginLeft: "-1px", backgroundColor: "var(--accent)" }}
+            >
+              <div
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: "-5px",
+                  width: 0,
+                  height: 0,
+                  borderLeft: "6px solid transparent",
+                  borderRight: "6px solid transparent",
+                  borderTop: "9px solid var(--accent)",
+                }}
+              />
+            </div>
+          </div>
         </div>
+      </div>
+      <MasterPeakMeter />
       </div>
     </section>
   );

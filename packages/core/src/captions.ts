@@ -24,6 +24,41 @@ export interface CaptionBeat {
 }
 
 /**
+ * Strips bracketed `[Chorus]` and parenthesized `(note)` segments from text.
+ */
+export function stripBracketedNotes(text: string): string {
+  return text
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stripTokenWithBracketState(
+  token: string,
+  state: { squareDepth: number; parenDepth: number }
+): string {
+  let out = "";
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i];
+    if (ch === "[") {
+      state.squareDepth += 1;
+    } else if (ch === "]") {
+      if (state.squareDepth > 0) state.squareDepth -= 1;
+      else out += ch;
+    } else if (ch === "(") {
+      state.parenDepth += 1;
+    } else if (ch === ")") {
+      if (state.parenDepth > 0) state.parenDepth -= 1;
+      else out += ch;
+    } else if (state.squareDepth === 0 && state.parenDepth === 0) {
+      out += ch;
+    }
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/**
  * Projects kept transcript words onto the canonical timeline, strictly following
  * every split, trim, speed change, and Auto Rough Cut splice.
  */
@@ -36,16 +71,24 @@ export function buildActiveCaptionBeats(project: EditAhProject): CaptionBeat[] {
   const sortedClips = [...sourceTrack.clips].sort(
     (a, b) => a.timelineStartTicks - b.timelineStartTicks
   );
+  const hideBrackets = Boolean(project.captions.hideBracketedNotes);
 
   const mappedWords: CaptionWordTiming[] = [];
   for (const clip of sortedClips) {
     const tr = project.transcripts[clip.assetId];
     if (!tr || tr.words.length === 0) continue;
 
+    const bracketState = { squareDepth: 0, parenDepth: 0 };
     for (const w of tr.words) {
       if (w.status !== "keep") continue;
       const mid = (w.startTicks + w.endTicks) / 2;
       if (mid < clip.sourceInTicks || mid > clip.sourceOutTicks) continue;
+
+      let text = w.text;
+      if (hideBrackets) {
+        text = stripTokenWithBracketState(text, bracketState);
+        if (!text) continue;
+      }
 
       const relStart = Math.max(0, w.startTicks - clip.sourceInTicks);
       const relEnd = Math.min(clip.sourceOutTicks - clip.sourceInTicks, w.endTicks - clip.sourceInTicks);
@@ -57,7 +100,7 @@ export function buildActiveCaptionBeats(project: EditAhProject): CaptionBeat[] {
 
       mappedWords.push({
         id: `${clip.id}-${w.id}`,
-        text: w.text,
+        text,
         startTicks: tlStart,
         endTicks: tlEnd,
       });
@@ -459,5 +502,154 @@ export function alignScriptToSpeechSegments(
     updatedAt: new Date().toISOString(),
     segments: segments.map((s) => ({ ...s })),
     words,
+  };
+}
+
+/**
+ * Parses a synced .LRC lyric/subtitle file (including multi-timestamp lines) into
+ * word-level timestamped AssetTranscript while ignoring metadata tags ([ar:], [ti:], etc.).
+ */
+export function parseLrcToTranscript(lrcText: string, assetId: string): AssetTranscript {
+  const lines = lrcText.replace(/\r\n/g, "\n").split("\n");
+  const timedLines: Array<{ startTicks: number; text: string }> = [];
+  const timeTagRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const timestamps: number[] = [];
+    let match: RegExpExecArray | null;
+    timeTagRegex.lastIndex = 0;
+    while ((match = timeTagRegex.exec(line)) !== null) {
+      const minutes = Number(match[1]);
+      const seconds = Number(match[2]);
+      const fracRaw = match[3] ?? "";
+      const fracSec = fracRaw
+        ? Number(fracRaw) / Math.pow(10, fracRaw.length)
+        : 0;
+      timestamps.push(secondsToTicks(minutes * 60 + seconds + fracSec));
+    }
+    if (timestamps.length === 0) continue;
+
+    const lyricText = line.replace(timeTagRegex, "").trim();
+    if (!lyricText) continue;
+
+    for (const startTicks of timestamps) {
+      timedLines.push({ startTicks, text: lyricText });
+    }
+  }
+
+  timedLines.sort((a, b) => a.startTicks - b.startTicks);
+
+  const segments: TranscriptSegment[] = [];
+  const words: TranscriptWord[] = [];
+
+  for (let i = 0; i < timedLines.length; i++) {
+    const cur = timedLines[i];
+    const next = timedLines[i + 1];
+    const endTicks = next
+      ? Math.max(
+          cur.startTicks + secondsToTicks(0.25),
+          Math.min(next.startTicks, cur.startTicks + secondsToTicks(6))
+        )
+      : cur.startTicks + secondsToTicks(3);
+
+    const segId = makeUniqueId("seg");
+    segments.push({
+      id: segId,
+      startTicks: cur.startTicks,
+      endTicks,
+      energyScore: 0.8,
+      kind: "speech",
+    });
+
+    const tokens = cur.text.split(/\s+/).filter(Boolean);
+    const totalWeight = tokens.reduce((acc, t) => acc + Math.max(1, t.length), 0);
+    let cursor = cur.startTicks;
+    tokens.forEach((tok, idx) => {
+      const weight = Math.max(1, tok.length);
+      const dur =
+        idx === tokens.length - 1
+          ? endTicks - cursor
+          : Math.round(((endTicks - cur.startTicks) * weight) / totalWeight);
+      const wEnd = Math.min(endTicks, cursor + Math.max(1, dur));
+      words.push({
+        id: makeUniqueId("w"),
+        text: tok,
+        startTicks: cursor,
+        endTicks: wEnd,
+        confidence: 0.96,
+        status: "keep",
+        segmentId: segId,
+      });
+      cursor = wEnd;
+    });
+  }
+
+  return {
+    assetId,
+    language: "id-en",
+    provider: "lrc-import",
+    updatedAt: new Date().toISOString(),
+    segments,
+    words,
+  };
+}
+
+/**
+ * Permanently removes `[Chorus]` / `(note)` bracketed spans from transcript words
+ * without mutating the input project.
+ */
+export function cleanBracketedNotesInTranscript(
+  project: EditAhProject,
+  assetId?: string
+): { project: EditAhProject; removedCount: number } {
+  const targetIds = assetId ? [assetId] : Object.keys(project.transcripts);
+  let removedCount = 0;
+  const nextTranscripts: Record<string, AssetTranscript> = { ...project.transcripts };
+
+  for (const id of targetIds) {
+    const tr = project.transcripts[id];
+    if (!tr || !Array.isArray(tr.words) || tr.words.length === 0) continue;
+
+    const bracketState = { squareDepth: 0, parenDepth: 0 };
+    const nextWords: TranscriptWord[] = [];
+    let assetChanged = false;
+
+    for (const w of tr.words) {
+      const cleaned = stripTokenWithBracketState(w.text, bracketState);
+      if (!cleaned) {
+        removedCount += 1;
+        assetChanged = true;
+        continue;
+      }
+      if (cleaned !== w.text) {
+        removedCount += 1;
+        assetChanged = true;
+        nextWords.push({ ...w, text: cleaned });
+      } else {
+        nextWords.push({ ...w });
+      }
+    }
+
+    if (assetChanged) {
+      nextTranscripts[id] = {
+        ...tr,
+        updatedAt: new Date().toISOString(),
+        segments: tr.segments.map((s) => ({ ...s })),
+        words: nextWords,
+      };
+    }
+  }
+
+  if (removedCount === 0) return { project, removedCount: 0 };
+  return {
+    project: {
+      ...project,
+      updatedAt: new Date().toISOString(),
+      transcripts: nextTranscripts,
+    },
+    removedCount,
   };
 }

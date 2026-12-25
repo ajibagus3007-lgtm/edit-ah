@@ -12,12 +12,11 @@ import { LeftTab, useEditorStore } from "./store/useEditorStore";
 import { eventHasFiles, importDroppedFiles } from "./lib/mediaDrop";
 
 const TAB_TITLES: Record<LeftTab, string> = {
-  media: "Media",
-  roughcut: "Auto Rough Cut",
-  captions: "Caption Per-Kata",
-  creative: "Efek, Transisi & Warna",
-  audio: "Pro Audio",
-  project: "Pengaturan & HP",
+  footage: "Footage & Auto Cut",
+  text: "Teks & Caption",
+  visual: "Visual, Efek & B-Roll",
+  audio: "Suara & Mixer",
+  render: "Render & Pengaturan",
 };
 
 export function App() {
@@ -25,6 +24,7 @@ export function App() {
   const bootError = useEditorStore((s) => s.bootError);
   const toast = useEditorStore((s) => s.toast);
   const leftTab = useEditorStore((s) => s.leftTab);
+  const workspaceLayout = useEditorStore((s) => s.workspaceLayout);
   const setLeftTab = useEditorStore((s) => s.setLeftTab);
 
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -84,6 +84,27 @@ export function App() {
         s.redo();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void s.saveProjectNow();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        if (window.getSelection()?.toString()) return;
+        e.preventDefault();
+        s.copySelectedClip();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        s.pasteCopiedClip();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        s.duplicateSelectedClip();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
         e.preventDefault();
         s.toggleLinkSelected();
@@ -92,15 +113,23 @@ export function App() {
 
       const key = e.key.toLowerCase();
       if (key === "v") s.setActiveTool("select");
-      else if (key === "b") {
+      else if (key === "s") {
+        s.splitSelectedOrAtPlayhead();
+      } else if (key === "f") {
+        void s.freezeFrameAtPlayhead();
+      } else if (key === "c") {
+        s.cycleClipFitMode();
+      } else if (key === "b") {
         s.setActiveTool("blade");
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
           s.splitSelectedOrAtPlayhead();
         }
       } else if (key === "q") s.rippleTrim("left");
-      else if (key === "w") s.rippleTrim("right");
-      else if (key === "k") {
+      else if (key === "w") {
+        if (e.shiftKey) s.matchEndToPlayhead();
+        else s.rippleTrim("right");
+      } else if (key === "k") {
         s.setPlaying(false);
         s.setPlaybackRate(1);
       } else if (key === "l") {
@@ -193,11 +222,20 @@ export function App() {
       )}
       <TopBar />
 
-      {/* Desktop: classic 3-column CapCut/Premiere workbench */}
+      {/* Desktop: swappable 3-column workbench (Preview Center vs Preview Right 9:16) */}
       <main className="hidden md:flex flex-1 flex-row min-h-0 overflow-hidden">
         <LeftToolPanel />
-        <ProgramMonitor />
-        <InspectorPanel />
+        {workspaceLayout === "right-preview" ? (
+          <>
+            <InspectorPanel layoutMode="right-preview" />
+            <ProgramMonitor layoutMode="right-preview" />
+          </>
+        ) : (
+          <>
+            <ProgramMonitor layoutMode="center-preview" />
+            <InspectorPanel layoutMode="center-preview" />
+          </>
+        )}
       </main>
 
       {/* Mobile (< md): true touch-first reflow (Monitor always visible above compact timeline) */}

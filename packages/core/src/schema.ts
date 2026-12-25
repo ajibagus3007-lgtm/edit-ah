@@ -1,8 +1,19 @@
 import { MIN_CLIP_DURATION_TICKS, TICKS_PER_SECOND } from "./timebase.js";
 
 export type AspectRatio = "9:16" | "16:9" | "1:1" | "4:5";
+export type CanvasBgMode = "black" | "blur" | "color";
+export type FramingGridMode =
+  | "off"
+  | "thirds"
+  | "golden-ratio"
+  | "golden-spiral"
+  | "center-cross"
+  | "safe-margins"
+  | "diagonals"
+  | "square-grid";
 export type FpsOption = 24 | 25 | 30 | 60;
-export type ExportResolution = "720p" | "1080p";
+export type ExportResolution = "720p" | "1080p" | "1440p" | "4k";
+export type ExportFormat = "mp4" | "webm" | "mp3";
 export type LoudnessTarget = -14 | -16 | -23;
 export type TrackKind = "video" | "audio";
 export type TrackRole = "overlay" | "main" | "dialogue" | "music" | "sfx";
@@ -158,7 +169,7 @@ export interface TranscriptSegment {
 export interface AssetTranscript {
   assetId: string;
   language: "id" | "en" | "id-en";
-  provider: "vad-sample" | "vad-script" | "srt-import" | "whisper-local";
+  provider: "vad-sample" | "vad-script" | "srt-import" | "lrc-import" | "whisper-local";
   updatedAt: string;
   segments: TranscriptSegment[];
   words: TranscriptWord[];
@@ -210,6 +221,7 @@ export interface CaptionConfig {
   position: CaptionPosition;
   uppercase: boolean;
   safeZoneRespect: boolean;
+  hideBracketedNotes?: boolean;
 }
 
 export interface CustomFontRecord {
@@ -302,7 +314,10 @@ export type VideoFxId =
   | "retro-vhs"
   | "bw-noir"
   | "dream-warm"
-  | "cyber-cool";
+  | "cyber-cool"
+  | "beat-glow"
+  | "beat-side-blur"
+  | "beat-shockwave";
 
 export interface ClipVideoFx {
   presetId: VideoFxId;
@@ -317,6 +332,71 @@ export type ColorLookId =
   | "moody-film"
   | "custom";
 
+export type ColorCurveChannel = "master" | "r" | "g" | "b";
+
+export interface ColorCurvePoint {
+  x: number; // 0 .. 1
+  y: number; // 0 .. 1
+}
+
+export type ColorCurvesConfig = Record<ColorCurveChannel, ColorCurvePoint[]>;
+
+export type SelectiveColorBand =
+  | "reds"
+  | "yellows"
+  | "greens"
+  | "cyans"
+  | "blues"
+  | "magentas"
+  | "whites"
+  | "neutrals";
+
+export interface SelectiveColorAdjustment {
+  c: number; // -1 .. 1 (cyan <-> red)
+  m: number; // -1 .. 1 (magenta <-> green)
+  y: number; // -1 .. 1 (yellow <-> blue)
+  k: number; // -1 .. 1 (black / darkening <-> lightening)
+}
+
+export type SelectiveColorConfig = Partial<Record<SelectiveColorBand, SelectiveColorAdjustment>>;
+
+export interface SelectiveColorBandMeta {
+  id: SelectiveColorBand;
+  label: string;
+  swatch: string;
+  hint: string;
+}
+
+export const SELECTIVE_COLOR_BANDS: SelectiveColorBandMeta[] = [
+  { id: "reds", label: "Merah", swatch: "#EF4444", hint: "Hanya mengubah warna merah & kulit hangat." },
+  { id: "yellows", label: "Kuning", swatch: "#F59E0B", hint: "Hanya mengubah warna kuning & oranye." },
+  { id: "greens", label: "Hijau", swatch: "#22C55E", hint: "Hanya mengubah warna hijau & dedaunan." },
+  { id: "cyans", label: "Cyan", swatch: "#06B6D4", hint: "Hanya mengubah warna cyan & langit terang." },
+  { id: "blues", label: "Biru", swatch: "#3B82F6", hint: "Hanya mengubah warna biru & bayangan sejuk." },
+  { id: "magentas", label: "Magenta", swatch: "#A855F7", hint: "Hanya mengubah warna ungu & magenta." },
+  { id: "whites", label: "Sorotan", swatch: "#F8FAFC", hint: "Hanya mengubah area terang / highlight." },
+  { id: "neutrals", label: "Netral", swatch: "#94A3B8", hint: "Hanya mengubah midtone / abu-abu netral." },
+];
+
+export function createIdentityCurvePoints(): ColorCurvePoint[] {
+  return [
+    { x: 0, y: 0 },
+    { x: 0.25, y: 0.25 },
+    { x: 0.5, y: 0.5 },
+    { x: 0.75, y: 0.75 },
+    { x: 1, y: 1 },
+  ];
+}
+
+export function createDefaultColorCurves(): ColorCurvesConfig {
+  return {
+    master: createIdentityCurvePoints(),
+    r: createIdentityCurvePoints(),
+    g: createIdentityCurvePoints(),
+    b: createIdentityCurvePoints(),
+  };
+}
+
 export interface ColorGradeConfig {
   lookId: ColorLookId;
   brightness: number;   // -0.5 .. 0.5
@@ -327,6 +407,8 @@ export interface ColorGradeConfig {
   tint: number;         // -1 .. 1
   lutFileName?: string;
   lutIntensity: number; // 0 .. 1
+  curves?: ColorCurvesConfig;
+  selectiveColor?: SelectiveColorConfig;
 }
 
 export interface CustomLutRecord {
@@ -398,7 +480,9 @@ export interface AssetMediaStatus {
   missingReason?: string;
 }
 
-export type KeyframeEasing = "linear" | "ease-out";
+export type KeyframeEasing = "linear" | "ease-in" | "ease-out" | "ease-in-out";
+
+export type ClipFitMode = "contain" | "cover" | "blur-bg";
 
 export interface TransformKeyframe {
   id: string;
@@ -417,10 +501,47 @@ export interface ClipTransform {
   y: number;         // normalized -1 .. 1
   rotation: number;  // degrees
   opacity: number;   // 0 .. 1
+  fitMode?: ClipFitMode;
+  flipH?: boolean;
+  flipV?: boolean;
   keyframes?: TransformKeyframe[];
 }
 
-export type OverlayLayerKind = "text" | "shape";
+export type OverlayLayerKind = "text" | "shape" | "sticker";
+
+export type OverlayInOutAnimation =
+  | "none"
+  | "fade"
+  | "pop-bounce"
+  | "elastic"
+  | "heavy-drop"
+  | "slide-left"
+  | "slide-right"
+  | "slide-up"
+  | "slide-down"
+  | "zoom-in"
+  | "zoom-out"
+  | "slam"
+  | "typewriter"
+  | "blur-focus"
+  | "glitch-snap"
+  | "flip-3d"
+  | "wipe-linear"
+  | "word-pop";
+
+export type OverlayLoopAnimation =
+  | "static"
+  | "pulse"
+  | "float"
+  | "wave"
+  | "beat"
+  | "shimmer"
+  | "glow"
+  | "shake"
+  | "swing"
+  | "flicker"
+  | "chroma"
+  | "rgb";
 
 export interface GraphicOverlayItem {
   id: string;
@@ -428,6 +549,8 @@ export interface GraphicOverlayItem {
   label: string;
   text: string;
   shapeType?: "pill" | "rect" | "badge";
+  stickerPresetId?: string;
+  stickerAssetId?: string;
   startTicks: number;
   durationTicks: number;
   x: number;         // normalized -0.9 .. 0.9
@@ -437,6 +560,48 @@ export interface GraphicOverlayItem {
   color: string;     // #RRGGBB
   bgColor: string;   // #RRGGBB
   opacity: number;   // 0.05 .. 1
+  rotationDeg?: number;
+  inAnimation?: OverlayInOutAnimation;
+  outAnimation?: OverlayInOutAnimation;
+  loopAnimation?: OverlayLoopAnimation;
+  animDurationSec?: number;
+  gradientColors?: [string, string];
+  shadowColor?: string;
+  shadowBlur?: number;
+  outlineWidth?: number;
+  outlineColor?: string;
+  fontFamily?: string;
+}
+
+export interface SpectrumLayerItem {
+  id: string;
+  presetId: string;
+  label: string;
+  startTicks: number;
+  durationTicks: number;
+  x: number;              // -0.9 .. 0.9
+  y: number;              // -0.9 .. 0.9
+  widthPct: number;       // 20 .. 100
+  heightPct: number;      // 10 .. 70
+  primaryColor: string;   // #RRGGBB
+  secondaryColor: string; // #RRGGBB
+  opacity: number;        // 0.1 .. 1
+  sensitivity: number;    // 0.4 .. 2.5
+  barCount: number;       // 16 .. 64
+  centerLogoAssetId?: string;
+}
+
+export interface ParticleLayerItem {
+  id: string;
+  presetId: string;
+  label: string;
+  startTicks: number;
+  durationTicks: number;
+  density: number;        // 0.2 .. 2.0
+  speed: number;          // 0.3 .. 2.5
+  size: number;           // 0.5 .. 2.2
+  opacity: number;        // 0.1 .. 1
+  colorOverride?: string; // optional #RRGGBB
 }
 
 export interface AudioClipSettings {
@@ -447,6 +612,80 @@ export interface AudioClipSettings {
   muted: boolean;
   autoDeClickMs: number;   // default 10ms anti-pop splice
   keyframes?: AudioKeyframe[];
+}
+
+export interface MaskPoint {
+  x: number; // normalized 0 .. 1
+  y: number; // normalized 0 .. 1
+}
+
+export interface PolygonMaskConfig {
+  enabled: boolean;
+  points: MaskPoint[]; // >= 3 vertices
+  featherPx: number;   // 0 .. 40
+  inverted: boolean;
+}
+
+export type MasterEqPresetId =
+  | "flat"
+  | "bass-boost"
+  | "vocal"
+  | "club-remix"
+  | "pop"
+  | "rock"
+  | "lofi"
+  | "warm"
+  | "bright"
+  | "acoustic"
+  | "edm-festival"
+  | "cinema-wide"
+  | "sub-heavy"
+  | "podcast-pro"
+  | "karaoke"
+  | "late-night";
+
+export interface MasterGraphicEqConfig {
+  enabled: boolean;
+  preAmpDb: number;  // -12 .. +12
+  bandsDb: number[]; // length 12 (32Hz..20kHz), each -12 .. +12
+  activePresetId: MasterEqPresetId | "custom";
+}
+
+export const MASTER_EQ_FREQS = [
+  32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000, 20000,
+] as const;
+
+export const MASTER_EQ_PRESETS: Array<{
+  id: MasterEqPresetId;
+  name: string;
+  preAmpDb: number;
+  bandsDb: number[];
+}> = [
+  { id: "flat", name: "Flat", preAmpDb: 0, bandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { id: "bass-boost", name: "Bass Boost", preAmpDb: -1, bandsDb: [6, 5, 4, 2, 0, 0, 0, 0, 1, 1, 0, 0] },
+  { id: "vocal", name: "Vocal", preAmpDb: 0, bandsDb: [-4, -3, -1, 1, 2, 3, 4, 3, 1, 0, 0, -1] },
+  { id: "club-remix", name: "Club / Remix", preAmpDb: -2, bandsDb: [5, 6, 4, 1, -1, 0, 2, 3, 4, 4, 3, 2] },
+  { id: "pop", name: "Pop", preAmpDb: 0, bandsDb: [-1, 1, 2, 1, 0, 1, 2, 3, 3, 2, 1, 0] },
+  { id: "rock", name: "Rock", preAmpDb: -1, bandsDb: [4, 3, 1, -1, -2, -1, 1, 3, 4, 4, 3, 2] },
+  { id: "lofi", name: "Lo-Fi", preAmpDb: 0, bandsDb: [-3, 1, 3, 2, 1, -1, -3, -5, -7, -9, -10, -12] },
+  { id: "warm", name: "Warm", preAmpDb: 0, bandsDb: [2, 3, 2, 2, 1, 0, -1, -2, -2, -3, -3, -4] },
+  { id: "bright", name: "Bright", preAmpDb: -1, bandsDb: [-2, -1, 0, 0, 0, 1, 2, 3, 4, 5, 5, 4] },
+  { id: "acoustic", name: "Acoustic", preAmpDb: 0, bandsDb: [2, 2, 1, 0, 1, 1, 2, 3, 3, 2, 1, 0] },
+  { id: "edm-festival", name: "EDM / Festival", preAmpDb: -2, bandsDb: [7, 6, 3, 0, -2, -1, 1, 3, 5, 5, 4, 3] },
+  { id: "cinema-wide", name: "Cinema Wide", preAmpDb: -1, bandsDb: [5, 4, 2, 0, -1, 0, 1, 2, 3, 4, 4, 3] },
+  { id: "sub-heavy", name: "Sub Heavy", preAmpDb: -2, bandsDb: [8, 7, 4, 1, 0, 0, 0, 0, 0, 1, 1, 0] },
+  { id: "podcast-pro", name: "Podcast Pro", preAmpDb: 0, bandsDb: [-8, -5, -1, 1, 1, 2, 3, 4, 2, 1, 0, -2] },
+  { id: "karaoke", name: "Karaoke", preAmpDb: 0, bandsDb: [2, 2, 1, 0, -4, -6, -6, -3, 1, 2, 2, 1] },
+  { id: "late-night", name: "Late Night", preAmpDb: -1, bandsDb: [-4, -2, 0, 1, 2, 2, 1, 0, -1, -2, -3, -4] },
+];
+
+export function createDefaultMasterGraphicEq(): MasterGraphicEqConfig {
+  return {
+    enabled: false,
+    preAmpDb: 0,
+    bandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    activePresetId: "flat",
+  };
 }
 
 export interface TimelineClip {
@@ -469,6 +708,7 @@ export interface TimelineClip {
   colorGrade?: ColorGradeConfig;
   motion?: ClipMotionConfig;
   chromaKey?: ChromaKeyConfig;
+  polygonMask?: PolygonMaskConfig;
 }
 
 export interface Track {
@@ -496,6 +736,11 @@ export interface ProjectSettings {
   targetLoudnessLufs: LoudnessTarget;
   truePeakCeilingDbtp: -1.0;
   autoDucking: AutoDuckingConfig;
+  canvasBgMode?: CanvasBgMode;
+  canvasBgColor?: string;
+  masterEq?: MasterGraphicEqConfig;
+  beatTicks?: number[];
+  beatBpm?: number | null;
 }
 
 export interface EditAhProject {
@@ -513,6 +758,8 @@ export interface EditAhProject {
   customFonts: CustomFontRecord[];
   customLuts: CustomLutRecord[];
   overlays?: GraphicOverlayItem[];
+  spectrumLayers?: SpectrumLayerItem[];
+  particleLayers?: ParticleLayerItem[];
 }
 
 export interface HardwareProbeResult {
@@ -539,6 +786,7 @@ export interface DiskStatus {
 export interface ExportRequest {
   resolution: ExportResolution;
   fps: FpsOption;
+  format?: ExportFormat;
   preferredEncoder?: HardwareProbeResult["bestEncoder"];
 }
 
@@ -587,6 +835,9 @@ export const DEFAULT_CLIP_TRANSFORM: ClipTransform = {
   y: 0,
   rotation: 0,
   opacity: 1,
+  fitMode: "contain",
+  flipH: false,
+  flipV: false,
 };
 
 export const DEFAULT_AUDIO_CLIP_SETTINGS: AudioClipSettings = {
@@ -737,6 +988,7 @@ export function createDefaultCaptionConfig(): CaptionConfig {
     position: "bottom-safe",
     uppercase: preset.uppercase,
     safeZoneRespect: true,
+    hideBracketedNotes: false,
   };
 }
 
@@ -774,6 +1026,9 @@ export const VIDEO_FX_CATALOG: VideoFxCatalogItem[] = [
   { id: "bw-noir", name: "B&W Noir", description: "Hitam-putih kontras tinggi dramatis.", defaultIntensity: 0.9 },
   { id: "dream-warm", name: "Dream Warm", description: "Cahaya sore hangat lembut.", defaultIntensity: 0.6 },
   { id: "cyber-cool", name: "Cyber Cool", description: "Nuansa biru-kontras modern untuk tech.", defaultIntensity: 0.65 },
+  { id: "beat-glow", name: "Beat Glow", description: "Kilau cahaya berdenyut mengikuti beat audio.", defaultIntensity: 0.65 },
+  { id: "beat-side-blur", name: "Beat Side Blur", description: "Vignette & blur tepi dramatis untuk drop musik.", defaultIntensity: 0.6 },
+  { id: "beat-shockwave", name: "Beat Shockwave", description: "Getar warna & RGB punch mengikuti irama.", defaultIntensity: 0.65 },
 ];
 
 export interface ColorLookPreset {
@@ -1020,6 +1275,7 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
     position: rawCap?.position ?? defaultCap.position,
     uppercase: rawCap?.uppercase ?? defaultCap.uppercase,
     safeZoneRespect: rawCap?.safeZoneRespect ?? defaultCap.safeZoneRespect,
+    hideBracketedNotes: Boolean(rawCap?.hideBracketedNotes ?? false),
   };
 
   const transcripts: Record<string, AssetTranscript> = {};
@@ -1049,7 +1305,20 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
     : [];
 
   const overlays: GraphicOverlayItem[] = Array.isArray(rawPartial.overlays)
-    ? rawPartial.overlays.map((o) => ({ ...o }))
+    ? rawPartial.overlays.map((o) => ({
+        ...o,
+        ...(Array.isArray(o.gradientColors) && o.gradientColors.length === 2
+          ? { gradientColors: [o.gradientColors[0], o.gradientColors[1]] as [string, string] }
+          : {}),
+      }))
+    : [];
+
+  const spectrumLayers: SpectrumLayerItem[] = Array.isArray(rawPartial.spectrumLayers)
+    ? rawPartial.spectrumLayers.map((s) => ({ ...s }))
+    : [];
+
+  const particleLayers: ParticleLayerItem[] = Array.isArray(rawPartial.particleLayers)
+    ? rawPartial.particleLayers.map((p) => ({ ...p }))
     : [];
 
   const normalizedTracks = project.tracks.map((track) => {
@@ -1082,6 +1351,23 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
                 .sort((a, b) => a.offsetTicks - b.offsetTicks)
             : [],
         },
+        ...(clip.polygonMask
+          ? {
+              polygonMask: {
+                enabled: Boolean(clip.polygonMask.enabled),
+                points: Array.isArray(clip.polygonMask.points)
+                  ? clip.polygonMask.points.map((p) => ({
+                      x: Number(Math.min(1, Math.max(0, p.x)).toFixed(4)),
+                      y: Number(Math.min(1, Math.max(0, p.y)).toFixed(4)),
+                    }))
+                  : [],
+                featherPx: Number.isFinite(clip.polygonMask.featherPx)
+                  ? Math.min(40, Math.max(0, clip.polygonMask.featherPx))
+                  : 0,
+                inverted: Boolean(clip.polygonMask.inverted),
+              },
+            }
+          : {}),
       })),
     };
   });
@@ -1104,11 +1390,48 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
     });
   }
 
+  const rawBgMode = (project.settings as Partial<ProjectSettings>).canvasBgMode;
+  const canvasBgMode: CanvasBgMode =
+    rawBgMode === "blur" || rawBgMode === "color" ? rawBgMode : "black";
+  const rawBgColor = (project.settings as Partial<ProjectSettings>).canvasBgColor;
+  const canvasBgColor =
+    typeof rawBgColor === "string" && /^#[0-9a-fA-F]{6}$/.test(rawBgColor.trim())
+      ? rawBgColor.trim()
+      : "#000000";
+
+  const rawMasterEq = (project.settings as Partial<ProjectSettings>).masterEq;
+  const masterEq: MasterGraphicEqConfig = {
+    enabled: Boolean(rawMasterEq?.enabled ?? false),
+    preAmpDb: Number.isFinite(rawMasterEq?.preAmpDb)
+      ? Math.min(12, Math.max(-12, rawMasterEq!.preAmpDb))
+      : 0,
+    bandsDb: Array.from({ length: 12 }, (_, idx) => {
+      const v = rawMasterEq?.bandsDb?.[idx];
+      return Number.isFinite(v) ? Math.min(12, Math.max(-12, v!)) : 0;
+    }),
+    activePresetId: rawMasterEq?.activePresetId ?? "flat",
+  };
+
+  const rawBeatTicks = (project.settings as Partial<ProjectSettings>).beatTicks;
+  const beatTicks = Array.isArray(rawBeatTicks)
+    ? rawBeatTicks
+        .filter((v): v is number => Number.isFinite(v) && v >= 0)
+        .map((v) => Math.round(v))
+        .sort((a, b) => a - b)
+    : [];
+  const rawBeatBpm = (project.settings as Partial<ProjectSettings>).beatBpm;
+  const beatBpm = Number.isFinite(rawBeatBpm) ? Number(rawBeatBpm) : null;
+
   return {
     ...project,
     settings: {
       ...project.settings,
       autoDucking,
+      canvasBgMode,
+      canvasBgColor,
+      masterEq,
+      beatTicks,
+      beatBpm,
     },
     assets,
     transcripts,
@@ -1117,6 +1440,8 @@ export function normalizeProject(project: EditAhProject): EditAhProject {
     customFonts,
     customLuts,
     overlays,
+    spectrumLayers,
+    particleLayers,
     tracks: normalizedTracks,
   };
 }
@@ -1192,15 +1517,29 @@ export function getDimensionsForAspectRatio(
   ratio: AspectRatio,
   resolution: ExportResolution = "1080p"
 ): { width: number; height: number } {
-  const shortSide = resolution === "720p" ? 720 : 1080;
-  const longSide = resolution === "720p" ? 1280 : 1920;
+  const shortSide =
+    resolution === "720p"
+      ? 720
+      : resolution === "1440p"
+        ? 1440
+        : resolution === "4k"
+          ? 2160
+          : 1080;
+  const longSide =
+    resolution === "720p"
+      ? 1280
+      : resolution === "1440p"
+        ? 2560
+        : resolution === "4k"
+          ? 3840
+          : 1920;
 
   if (ratio === "9:16") return { width: shortSide, height: longSide };
   if (ratio === "16:9") return { width: longSide, height: shortSide };
   if (ratio === "4:5") {
     return {
       width: shortSide,
-      height: resolution === "720p" ? 900 : 1350,
+      height: Math.round((shortSide * 5) / 4 / 2) * 2,
     };
   }
   return { width: shortSide, height: shortSide };
@@ -1225,6 +1564,11 @@ export function createDefaultProject(title = "Proyek Baru"): EditAhProject {
       targetLoudnessLufs: -14,
       truePeakCeilingDbtp: -1.0,
       autoDucking: createDefaultAutoDucking(),
+      canvasBgMode: "black",
+      canvasBgColor: "#000000",
+      masterEq: createDefaultMasterGraphicEq(),
+      beatTicks: [],
+      beatBpm: null,
     },
     assets: {},
     tracks: [
@@ -1303,6 +1647,8 @@ export function createDefaultProject(title = "Proyek Baru"): EditAhProject {
     customFonts: [],
     customLuts: [],
     overlays: [],
+    spectrumLayers: [],
+    particleLayers: [],
   };
 }
 

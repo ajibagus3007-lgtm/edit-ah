@@ -1,6 +1,8 @@
+import type { ThemeMode } from "../store/useEditorStore";
+
 interface EditAhLogoProps {
   compact?: boolean;
-  theme?: "dark" | "light";
+  theme?: ThemeMode;
 }
 
 /**

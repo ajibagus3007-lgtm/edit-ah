@@ -15,14 +15,18 @@ import {
   ExportRequest,
   FREE_GOOGLE_FONT_CATALOG,
   generateAssFromBeats,
+  generateCmx3600Edl,
+  generateFcpxml,
   generateSrtFromBeats,
   getDimensionsForAspectRatio,
   makeUniqueId,
   MediaAsset,
   normalizeProject,
+  parseLrcToTranscript,
   parseSrtToTranscript,
   relinkAssetInProject,
   removeAssetFromProject,
+  ticksToSeconds,
   validateProject,
 } from "@editah/core";
 import type { HardwareProbeResult } from "@editah/core";
@@ -38,7 +42,12 @@ import { probeHardwareCapabilities } from "./hw-probe.js";
 import { listCustomLuts, saveUploadedLut } from "./lut-manager.js";
 import { probeMediaFile } from "./media-probe.js";
 import { bakeMjpegBufferToMp4 } from "./motion-broll-baker.js";
-import { ensureProxyForAsset } from "./proxy-manager.js";
+import {
+  ensureAudioPreviewForAsset,
+  ensureFilmstripForAsset,
+  ensureProxyForAsset,
+  extractFreezeFramePng,
+} from "./proxy-manager.js";
 import { generateSampleMusicBed, generateSampleTalkingClip } from "./sample-generator.js";
 import {
   buildSampleTalkingTranscript,
@@ -76,8 +85,41 @@ const SERVER_START_MS = Date.now();
 
 const assetFileMap = new Map<
   string,
-  { originalPath: string; proxyPath?: string; proxyRev?: number }
+  {
+    originalPath: string;
+    proxyPath?: string;
+    proxyRev?: number;
+    audioProxyPath?: string;
+    audioProxyRev?: number;
+  }
 >();
+const pendingAudioProxies = new Set<string>();
+const pendingFilmstrips = new Map<string, Promise<string | null>>();
+
+function triggerAudioProxy(assetId: string, originalPath: string): void {
+  if (pendingAudioProxies.has(assetId)) return;
+  const existing = assetFileMap.get(assetId);
+  if (existing?.audioProxyPath && existing.audioProxyRev) return;
+
+  pendingAudioProxies.add(assetId);
+  void ensureAudioPreviewForAsset({
+    assetId,
+    sourcePath: originalPath,
+    proxyDir: PROXY_DIR,
+  })
+    .then((out) => {
+      if (out.audioProxyPath) {
+        const entry = assetFileMap.get(assetId);
+        if (entry) {
+          entry.audioProxyPath = out.audioProxyPath;
+          entry.audioProxyRev = out.audioProxyRev;
+        }
+      }
+    })
+    .finally(() => {
+      pendingAudioProxies.delete(assetId);
+    });
+}
 let activeRamProfile: "saver" | "balanced" | "max" = "balanced";
 const waveformCache = new Map<string, number[]>();
 const beatCache = new Map<string, { bpm: number | null; beatTicks: number[] }>();
@@ -278,10 +320,15 @@ async function rehydrateMediaMap(): Promise<void> {
       const originalPath = path.join(MEDIA_DIR, file);
       const proxyPath = path.join(PROXY_DIR, `${assetId}.proxy.mp4`);
       const proxyStat = await fs.stat(proxyPath).catch(() => null);
+      const audioProxyPath = path.join(PROXY_DIR, `${assetId}.audio.m4a`);
+      const audioStat = await fs.stat(audioProxyPath).catch(() => null);
       assetFileMap.set(assetId, {
         originalPath,
         ...(proxyStat && proxyStat.isFile() && proxyStat.size > 1024
           ? { proxyPath, proxyRev: Math.floor(proxyStat.mtimeMs) }
+          : {}),
+        ...(audioStat && audioStat.isFile() && audioStat.size > 512
+          ? { audioProxyPath, audioProxyRev: Math.floor(audioStat.mtimeMs) }
           : {}),
       });
     }
@@ -339,14 +386,34 @@ async function streamFileWithRange(
 
   const extraHeaders: Record<string, string> = {
     ...(downloadName ? { "Content-Disposition": `attachment; filename="${downloadName}"` } : {}),
-    "Cache-Control": "no-store",
+    "Cache-Control": downloadName ? "no-store" : "private, max-age=3600",
+    "Access-Control-Allow-Origin": "*",
+    "Cross-Origin-Resource-Policy": "cross-origin",
   };
 
   if (range) {
     const match = range.match(/bytes=(\d+)-(\d*)/);
     if (match) {
-      const start = Math.min(fileSize - 1, Number(match[1]));
+      const start = Number(match[1]);
+      if (!Number.isFinite(start) || start < 0 || start >= fileSize) {
+        res.writeHead(416, {
+          "Content-Range": `bytes */${fileSize}`,
+          "Accept-Ranges": "bytes",
+          "Access-Control-Allow-Origin": "*",
+        });
+        res.end();
+        return;
+      }
       const end = match[2] ? Math.min(fileSize - 1, Number(match[2])) : fileSize - 1;
+      if (!Number.isFinite(end) || end < start) {
+        res.writeHead(416, {
+          "Content-Range": `bytes */${fileSize}`,
+          "Accept-Ranges": "bytes",
+          "Access-Control-Allow-Origin": "*",
+        });
+        res.end();
+        return;
+      }
       res.writeHead(206, {
         "Content-Range": `bytes ${start}-${end}/${fileSize}`,
         "Accept-Ranges": "bytes",
@@ -579,11 +646,16 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
       }
 
       if (method === "GET" && url.pathname === "/api/media/proxy-status") {
-        const statuses: Record<string, { proxyReady: boolean; proxyRev: number }> = {};
+        const statuses: Record<
+          string,
+          { proxyReady: boolean; proxyRev: number; audioReady: boolean; audioRev: number }
+        > = {};
         for (const [assetId, entry] of assetFileMap.entries()) {
           statuses[assetId] = {
             proxyReady: Boolean(entry.proxyPath && entry.proxyRev),
             proxyRev: entry.proxyRev ?? 0,
+            audioReady: Boolean(entry.audioProxyPath && entry.audioProxyRev),
+            audioRev: entry.audioProxyRev ?? 0,
           };
         }
         sendJson(res, 200, { statuses, ramProfile: activeRamProfile });
@@ -747,6 +819,9 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         );
         asset.fingerprint = await computeFileFingerprint(outputPath);
         assetFileMap.set(assetId, { originalPath: outputPath });
+        if (asset.hasAudio) {
+          triggerAudioProxy(assetId, outputPath);
+        }
         const peaks = await extractAudioPeaks(outputPath, 180);
         waveformCache.set(assetId, peaks);
         sendJson(res, 200, { asset, peaks });
@@ -764,6 +839,9 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         );
         asset.fingerprint = await computeFileFingerprint(outputPath);
         assetFileMap.set(assetId, { originalPath: outputPath });
+        if (asset.hasAudio) {
+          triggerAudioProxy(assetId, outputPath);
+        }
         const peaks = await extractAudioPeaks(outputPath, 180);
         waveformCache.set(assetId, peaks);
         sendJson(res, 200, { asset, peaks });
@@ -858,7 +936,7 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           return;
         }
 
-        // Remove previous source file if extension changed & drop stale proxy
+        // Remove previous source file if extension changed & drop stale proxy + audio proxy
         const prevEntry = assetFileMap.get(assetId);
         if (prevEntry && prevEntry.originalPath !== destPath) {
           await fs.unlink(prevEntry.originalPath).catch(() => {});
@@ -866,6 +944,13 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         if (prevEntry?.proxyPath) {
           await fs.unlink(prevEntry.proxyPath).catch(() => {});
         }
+        if (prevEntry?.audioProxyPath) {
+          await fs.unlink(prevEntry.audioProxyPath).catch(() => {});
+        }
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.audio.m4a`));
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.audio.tmp.m4a`));
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.strip.jpg`));
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.strip.tmp.jpg`));
 
         await fs.rename(tmpPath, destPath);
         probed.fingerprint = await computeFileFingerprint(destPath);
@@ -873,6 +958,7 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
 
         let peaks: number[] = [];
         if (probed.hasAudio) {
+          triggerAudioProxy(assetId, destPath);
           peaks = await extractAudioPeaks(destPath, 200);
           waveformCache.set(assetId, peaks);
         }
@@ -940,6 +1026,9 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           if (entry.proxyPath) {
             await safeUnlinkInside(PROXY_DIR, entry.proxyPath);
           }
+          if (entry.audioProxyPath) {
+            await safeUnlinkInside(PROXY_DIR, entry.audioProxyPath);
+          }
           assetFileMap.delete(assetId);
         }
 
@@ -958,6 +1047,10 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         }
         await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.proxy.mp4`));
         await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.proxy.tmp.mp4`));
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.audio.m4a`));
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.audio.tmp.m4a`));
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.strip.jpg`));
+        await safeUnlinkInside(PROXY_DIR, path.join(PROXY_DIR, `${assetId}.strip.tmp.jpg`));
 
         waveformCache.delete(assetId);
         beatCache.delete(assetId);
@@ -974,6 +1067,50 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           deletedFromDisk,
           removedClipCount: removed.removedClipCount,
         });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/media/freeze-frame") {
+        const payload = await readJsonBody<{
+          assetId: string;
+          timeSec: number;
+          label?: string;
+        }>(req);
+        const assetId = String(payload.assetId ?? "").trim();
+        if (
+          !assetId ||
+          assetId.includes("/") ||
+          assetId.includes("\\") ||
+          assetId.includes("..") ||
+          assetId.includes(".")
+        ) {
+          sendJson(res, 400, { error: "Asset ID tidak valid." });
+          return;
+        }
+        const entry = assetFileMap.get(assetId);
+        if (!entry) {
+          sendJson(res, 404, { error: "File sumber media tidak ditemukan." });
+          return;
+        }
+        const freezeAssetId = makeUniqueId("asset");
+        const outPath = path.join(MEDIA_DIR, `${freezeAssetId}.png`);
+        const ok = await extractFreezeFramePng({
+          sourcePath: entry.originalPath,
+          timeSec: Number(payload.timeSec) || 0,
+          outPath,
+        });
+        if (!ok) {
+          sendJson(res, 500, { error: "Gagal mengambil frame dari video." });
+          return;
+        }
+        const cleanLabel = (payload.label?.trim() || "Freeze Frame").slice(0, 60);
+        const asset = await probeMediaFile(outPath, freezeAssetId, `${cleanLabel}.png`);
+        asset.kind = "image";
+        asset.name = cleanLabel;
+        asset.durationTicks = Math.max(asset.durationTicks, 2 * 240_000);
+        asset.fingerprint = await computeFileFingerprint(outPath);
+        assetFileMap.set(freezeAssetId, { originalPath: outPath });
+        sendJson(res, 200, { asset });
         return;
       }
 
@@ -1002,6 +1139,7 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
 
         let peaks: number[] = [];
         if (asset.hasAudio) {
+          triggerAudioProxy(assetId, destPath);
           peaks = await extractAudioPeaks(destPath, 200);
           waveformCache.set(assetId, peaks);
         }
@@ -1121,6 +1259,20 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
           sendJson(res, 404, { error: "Asset media tidak ditemukan." });
           return;
         }
+        if (variant === "audio") {
+          if (entry.audioProxyPath) {
+            const exists = await fs.stat(entry.audioProxyPath).then((s) => s.isFile() && s.size > 512).catch(() => false);
+            if (exists) {
+              await streamFileWithRange(req, res, entry.audioProxyPath);
+              return;
+            }
+            delete entry.audioProxyPath;
+            delete entry.audioProxyRev;
+          }
+          triggerAudioProxy(assetId, entry.originalPath);
+          await streamFileWithRange(req, res, entry.originalPath);
+          return;
+        }
         if (variant === "proxy") {
           if (!entry.proxyPath) {
             sendJson(res, 404, { error: "Proxy preview belum siap." });
@@ -1132,6 +1284,62 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         // Unversioned URL serves original when requested or stable fallback to proxy if already ready at open
         const target = useOriginal ? entry.originalPath : entry.proxyPath ?? entry.originalPath;
         await streamFileWithRange(req, res, target);
+        return;
+      }
+
+      if (method === "GET" && url.pathname.startsWith("/api/media/filmstrip/")) {
+        const rawAssetId = url.pathname.slice("/api/media/filmstrip/".length);
+        let assetId = "";
+        try {
+          assetId = decodeURIComponent(rawAssetId).trim();
+        } catch {
+          sendJson(res, 400, { error: "ID asset tidak valid." });
+          return;
+        }
+        if (!assetId || !/^[a-zA-Z0-9_-]+$/.test(assetId)) {
+          sendJson(res, 400, { error: "ID asset tidak valid." });
+          return;
+        }
+
+        const entry = assetFileMap.get(assetId);
+        if (!entry) {
+          sendJson(res, 404, { error: "Asset media tidak ditemukan." });
+          return;
+        }
+
+        const stripPath = path.join(PROXY_DIR, `${assetId}.strip.jpg`);
+        let readyPath: string | null = await fs
+          .stat(stripPath)
+          .then((s) => (s.isFile() && s.size >= 512 ? stripPath : null))
+          .catch(() => null);
+
+        if (!readyPath) {
+          let job = pendingFilmstrips.get(assetId);
+          if (!job) {
+            job = (async () => {
+              const project = await loadProjectFromDisk().catch(() => null);
+              const durTicks = project?.assets[assetId]?.durationTicks;
+              const durationSec = durTicks && durTicks > 0 ? ticksToSeconds(durTicks) : 6;
+              const out = await ensureFilmstripForAsset({
+                assetId,
+                sourcePath: entry.proxyPath ?? entry.originalPath,
+                proxyDir: PROXY_DIR,
+                durationSec,
+              });
+              return out.filmstripPath;
+            })().finally(() => {
+              pendingFilmstrips.delete(assetId);
+            });
+            pendingFilmstrips.set(assetId, job);
+          }
+          readyPath = await job;
+        }
+
+        if (!readyPath) {
+          sendJson(res, 404, { error: "Filmstrip tidak tersedia untuk media ini." });
+          return;
+        }
+        await streamFileWithRange(req, res, readyPath);
         return;
       }
 
@@ -1205,11 +1413,12 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
       if (method === "POST" && url.pathname === "/api/transcription/analyze") {
         const payload = await readJsonBody<{
           assetId: string;
-          mode?: "whisper-local" | "vad-sample" | "vad-script" | "srt-import";
+          mode?: "whisper-local" | "vad-sample" | "vad-script" | "srt-import" | "lrc-import";
           modelId?: string;
           language?: "id" | "en" | "auto";
           scriptText?: string;
           srtText?: string;
+          lrcText?: string;
           silenceThresholdDb?: number;
           minSilenceMs?: number;
         }>(req);
@@ -1252,6 +1461,16 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
             return;
           }
           const transcript = parseSrtToTranscript(srtText, payload.assetId);
+          sendJson(res, 200, { transcript });
+          return;
+        }
+        if (mode === "lrc-import") {
+          const lrcText = String(payload.lrcText ?? payload.srtText ?? "").trim();
+          if (!lrcText) {
+            sendJson(res, 400, { error: "Teks .LRC kosong." });
+            return;
+          }
+          const transcript = parseLrcToTranscript(lrcText, payload.assetId);
           sendJson(res, 200, { transcript });
           return;
         }
@@ -1351,10 +1570,40 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         return;
       }
 
+      if (method === "POST" && url.pathname === "/api/timeline/export-handoff") {
+        const payload = await readJsonBody<{
+          project: EditAhProject;
+          format: "edl" | "fcpxml";
+        }>(req);
+        const normalized = normalizeProject(payload.project);
+        const safeBase =
+          normalized.title
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "editah-timeline";
+        if (payload.format === "fcpxml") {
+          sendJson(res, 200, {
+            fileName: `${safeBase}.fcpxml`,
+            mimeType: "application/xml;charset=utf-8",
+            content: generateFcpxml(normalized),
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          fileName: `${safeBase}.edl`,
+          mimeType: "text/plain;charset=utf-8",
+          content: generateCmx3600Edl(normalized),
+        });
+        return;
+      }
+
       if (method === "POST" && url.pathname === "/api/cache/clear") {
         await enforceCacheQuota(PROXY_DIR, 0);
         for (const entry of assetFileMap.values()) {
           delete entry.proxyPath;
+          delete entry.proxyRev;
+          delete entry.audioProxyPath;
+          delete entry.audioProxyRev;
         }
         const disk = await getDiskStatus(CACHE_ROOT, PROXY_DIR);
         sendJson(res, 200, { ok: true, disk });
@@ -1374,12 +1623,16 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         }
 
         const jobId = makeUniqueId("exp");
+        const format =
+          payload.request?.format === "webm" || payload.request?.format === "mp3"
+            ? payload.request.format
+            : "mp4";
         const safeBase =
           normalized.title
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-+|-+$/g, "") || "editah-export";
-        const outputPath = path.join(EXPORT_DIR, `${safeBase}-${jobId}.mp4`);
+        const outputPath = path.join(EXPORT_DIR, `${safeBase}-${jobId}.${format}`);
 
         const assetPaths: Record<string, string> = {};
         for (const [id, entry] of assetFileMap.entries()) {
@@ -1389,7 +1642,7 @@ export async function startEditAhServer(port = Number(process.env.PORT) || 4174)
         const queuedEntry: QueuedExportTask = {
           jobId,
           project: normalized,
-          request: payload.request,
+          request: { ...payload.request, format },
           assetPaths,
           outputPath,
           encoder: payload.request.preferredEncoder ?? hw.bestEncoder,

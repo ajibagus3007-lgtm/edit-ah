@@ -4,15 +4,95 @@ import {
   ClipTransition,
   ClipVideoFx,
   COLOR_LOOK_PRESETS,
+  ColorCurveChannel,
+  ColorCurvePoint,
+  ColorCurvesConfig,
   ColorGradeConfig,
   createDefaultChromaKey,
+  createDefaultColorCurves,
   createDefaultColorGrade,
   createDefaultMotion,
   createDefaultVideoFx,
   CustomLutRecord,
   EditAhProject,
+  MASTER_EQ_PRESETS,
+  MasterEqPresetId,
+  MasterGraphicEqConfig,
+  PolygonMaskConfig,
+  SelectiveColorAdjustment,
+  SelectiveColorBand,
+  SelectiveColorConfig,
   TimelineClip,
 } from "./schema.js";
+
+function cloneColorGrade(cg: ColorGradeConfig): ColorGradeConfig {
+  const out: ColorGradeConfig = { ...cg };
+  if (cg.curves) {
+    out.curves = {
+      master: cg.curves.master.map((p) => ({ ...p })),
+      r: cg.curves.r.map((p) => ({ ...p })),
+      g: cg.curves.g.map((p) => ({ ...p })),
+      b: cg.curves.b.map((p) => ({ ...p })),
+    };
+  }
+  if (cg.selectiveColor) {
+    const sc: SelectiveColorConfig = {};
+    for (const [k, v] of Object.entries(cg.selectiveColor)) {
+      if (v) sc[k as SelectiveColorBand] = { ...v };
+    }
+    out.selectiveColor = sc;
+  }
+  return out;
+}
+
+function normalizeCurvePoints(pts: ColorCurvePoint[] | undefined): ColorCurvePoint[] {
+  if (!pts || pts.length < 2) {
+    return createDefaultColorCurves().master;
+  }
+  const cleaned = pts
+    .map((p) => ({
+      x: Number(clamp(p.x, 0, 1).toFixed(3)),
+      y: Number(clamp(p.y, 0, 1).toFixed(3)),
+    }))
+    .sort((a, b) => a.x - b.x);
+  // Guarantee endpoints at x=0 and x=1 for valid FFmpeg curves expressions
+  cleaned[0] = { x: 0, y: cleaned[0].y };
+  cleaned[cleaned.length - 1] = { x: 1, y: cleaned[cleaned.length - 1].y };
+  // Enforce strictly increasing x positions
+  for (let i = 1; i < cleaned.length; i++) {
+    if (cleaned[i].x <= cleaned[i - 1].x) {
+      cleaned[i].x = Math.min(1, Number((cleaned[i - 1].x + 0.01).toFixed(3)));
+    }
+  }
+  return cleaned;
+}
+
+function normalizeSelectiveColor(
+  sel: SelectiveColorConfig | undefined
+): SelectiveColorConfig | undefined {
+  if (!sel) return undefined;
+  const out: SelectiveColorConfig = {};
+  let hasAny = false;
+  for (const [key, adj] of Object.entries(sel) as Array<[SelectiveColorBand, SelectiveColorAdjustment | undefined]>) {
+    if (!adj) continue;
+    const norm: SelectiveColorAdjustment = {
+      c: Number(clamp(adj.c, -1, 1).toFixed(2)),
+      m: Number(clamp(adj.m, -1, 1).toFixed(2)),
+      y: Number(clamp(adj.y, -1, 1).toFixed(2)),
+      k: Number(clamp(adj.k, -1, 1).toFixed(2)),
+    };
+    if (
+      Math.abs(norm.c) >= 0.01 ||
+      Math.abs(norm.m) >= 0.01 ||
+      Math.abs(norm.y) >= 0.01 ||
+      Math.abs(norm.k) >= 0.01
+    ) {
+      out[key] = norm;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
 
 function clamp(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;
@@ -26,6 +106,7 @@ function cloneForCreative(project: EditAhProject): EditAhProject {
     settings: {
       ...project.settings,
       autoDucking: { ...project.settings.autoDucking },
+      ...(project.settings.beatTicks ? { beatTicks: [...project.settings.beatTicks] } : {}),
     },
     assets: { ...project.assets },
     customFonts: project.customFonts.map((f) => ({ ...f })),
@@ -37,6 +118,14 @@ function cloneForCreative(project: EditAhProject): EditAhProject {
     },
     captions: { ...project.captions },
     transcripts: { ...project.transcripts },
+    overlays: (project.overlays ?? []).map((o) => ({
+      ...o,
+      ...(o.gradientColors
+        ? { gradientColors: [o.gradientColors[0], o.gradientColors[1]] as [string, string] }
+        : {}),
+    })),
+    spectrumLayers: (project.spectrumLayers ?? []).map((s) => ({ ...s })),
+    particleLayers: (project.particleLayers ?? []).map((p) => ({ ...p })),
     tracks: project.tracks.map((t) => ({
       ...t,
       clips: t.clips.map((c) => ({
@@ -48,9 +137,17 @@ function cloneForCreative(project: EditAhProject): EditAhProject {
         },
         ...(c.transitionIn ? { transitionIn: { ...c.transitionIn } } : {}),
         ...(c.videoFx ? { videoFx: { ...c.videoFx } } : {}),
-        ...(c.colorGrade ? { colorGrade: { ...c.colorGrade } } : {}),
+        ...(c.colorGrade ? { colorGrade: cloneColorGrade(c.colorGrade) } : {}),
         ...(c.motion ? { motion: { ...c.motion } } : {}),
         ...(c.chromaKey ? { chromaKey: { ...c.chromaKey } } : {}),
+        ...(c.polygonMask
+          ? {
+              polygonMask: {
+                ...c.polygonMask,
+                points: c.polygonMask.points.map((p) => ({ ...p })),
+              },
+            }
+          : {}),
       })),
     })),
   };
@@ -141,7 +238,7 @@ export function setClipColorGrade(
   const clip = findClipMut(next, clipId);
   if (!clip || clip.kind === "audio") return project;
 
-  let base = clip.colorGrade ? { ...clip.colorGrade } : createDefaultColorGrade();
+  let base = clip.colorGrade ? cloneColorGrade(clip.colorGrade) : createDefaultColorGrade();
   if (patch.lookId && patch.lookId !== "custom" && patch.lookId in COLOR_LOOK_PRESETS) {
     const preset = COLOR_LOOK_PRESETS[patch.lookId];
     base = {
@@ -153,6 +250,31 @@ export function setClipColorGrade(
     base.lookId = "custom";
   }
 
+  let nextCurves: ColorCurvesConfig | undefined = base.curves;
+  if ("curves" in patch) {
+    if (!patch.curves) {
+      nextCurves = undefined;
+    } else {
+      const defaults = createDefaultColorCurves();
+      const channels: ColorCurveChannel[] = ["master", "r", "g", "b"];
+      nextCurves = {
+        master: normalizeCurvePoints(patch.curves.master ?? base.curves?.master ?? defaults.master),
+        r: normalizeCurvePoints(patch.curves.r ?? base.curves?.r ?? defaults.r),
+        g: normalizeCurvePoints(patch.curves.g ?? base.curves?.g ?? defaults.g),
+        b: normalizeCurvePoints(patch.curves.b ?? base.curves?.b ?? defaults.b),
+      };
+      const isIdentity = channels.every((ch) =>
+        nextCurves![ch].every((pt) => Math.abs(pt.y - pt.x) < 0.008)
+      );
+      if (isIdentity) nextCurves = undefined;
+    }
+  }
+
+  const nextSelective =
+    "selectiveColor" in patch
+      ? normalizeSelectiveColor(patch.selectiveColor)
+      : normalizeSelectiveColor(base.selectiveColor);
+
   clip.colorGrade = {
     ...base,
     ...patch,
@@ -163,7 +285,11 @@ export function setClipColorGrade(
     temperature: Number(clamp(patch.temperature ?? base.temperature, -1, 1).toFixed(3)),
     tint: Number(clamp(patch.tint ?? base.tint, -1, 1).toFixed(3)),
     lutIntensity: Number(clamp(patch.lutIntensity ?? base.lutIntensity, 0, 1).toFixed(2)),
+    ...(nextCurves ? { curves: nextCurves } : { curves: undefined }),
+    ...(nextSelective ? { selectiveColor: nextSelective } : { selectiveColor: undefined }),
   };
+  if (!clip.colorGrade.curves) delete clip.colorGrade.curves;
+  if (!clip.colorGrade.selectiveColor) delete clip.colorGrade.selectiveColor;
   return next;
 }
 
@@ -268,12 +394,53 @@ export function buildPreviewCssFilter(
   const parts: string[] = [];
 
   if (color) {
-    const br = Math.max(0.4, 1 + color.brightness);
+    let br = Math.max(0.4, 1 + color.brightness);
+    let con = color.contrast;
+    let sat = color.saturation;
+    let sepiaAmt = color.temperature > 0.04 ? color.temperature * 0.35 : 0;
+    let hueDeg = color.temperature < -0.04 ? color.temperature * 18 : 0;
+
+    // Approximate master curve midtone brightness & shadow-highlight contrast live in preview
+    if (color.curves?.master && color.curves.master.length >= 3) {
+      const m = color.curves.master;
+      const sampleAt = (xTarget: number) => {
+        const closest = m.reduce((best, pt) =>
+          Math.abs(pt.x - xTarget) < Math.abs(best.x - xTarget) ? pt : best
+        );
+        return closest.y - closest.x;
+      };
+      const midDelta = sampleAt(0.5);
+      const hiDelta = sampleAt(0.75);
+      const loDelta = sampleAt(0.25);
+      br = Math.max(0.4, br + midDelta * 0.9);
+      con = Math.max(0.5, con + (hiDelta - loDelta) * 0.9);
+    }
+
+    // Gentle warmth/hue preview hint for R/B curves
+    if (color.curves?.r && color.curves?.b) {
+      const rMid = color.curves.r.find((p) => Math.abs(p.x - 0.5) < 0.15);
+      const bMid = color.curves.b.find((p) => Math.abs(p.x - 0.5) < 0.15);
+      const rbDiff = ((rMid ? rMid.y - rMid.x : 0) - (bMid ? bMid.y - bMid.x : 0));
+      if (rbDiff > 0.03) sepiaAmt = Math.min(0.6, sepiaAmt + rbDiff * 0.8);
+      if (rbDiff < -0.03) hueDeg += rbDiff * 24;
+    }
+
+    if (color.selectiveColor) {
+      const totalShift = Object.values(color.selectiveColor).reduce(
+        (acc, adj) =>
+          acc + (adj ? Math.abs(adj.c) + Math.abs(adj.m) + Math.abs(adj.y) : 0),
+        0
+      );
+      if (totalShift > 0.05) {
+        sat = Math.min(2.0, sat + Math.min(0.2, totalShift * 0.06));
+      }
+    }
+
     if (Math.abs(br - 1) > 0.01) parts.push(`brightness(${br.toFixed(2)})`);
-    if (Math.abs(color.contrast - 1) > 0.01) parts.push(`contrast(${color.contrast.toFixed(2)})`);
-    if (Math.abs(color.saturation - 1) > 0.01) parts.push(`saturate(${color.saturation.toFixed(2)})`);
-    if (color.temperature > 0.04) parts.push(`sepia(${(color.temperature * 0.35).toFixed(2)})`);
-    if (color.temperature < -0.04) parts.push(`hue-rotate(${Math.round(color.temperature * 18)}deg)`);
+    if (Math.abs(con - 1) > 0.01) parts.push(`contrast(${con.toFixed(2)})`);
+    if (Math.abs(sat - 1) > 0.01) parts.push(`saturate(${sat.toFixed(2)})`);
+    if (sepiaAmt > 0.01) parts.push(`sepia(${sepiaAmt.toFixed(2)})`);
+    if (Math.abs(hueDeg) > 1) parts.push(`hue-rotate(${Math.round(hueDeg)}deg)`);
   }
 
   if (fx && fx.presetId !== "none" && fx.intensity > 0.01) {
@@ -309,10 +476,175 @@ export function buildPreviewCssFilter(
       case "cyber-cool":
         parts.push(`saturate(${(1 + 0.38 * k).toFixed(2)})`, `hue-rotate(${Math.round(-16 * k)}deg)`, `contrast(${(1 + 0.16 * k).toFixed(2)})`);
         break;
+      case "beat-glow":
+        parts.push(`brightness(${(1 + 0.1 * k).toFixed(2)})`, `saturate(${(1 + 0.2 * k).toFixed(2)})`);
+        break;
+      case "beat-side-blur":
+        parts.push(`contrast(${(1 + 0.14 * k).toFixed(2)})`, `blur(${(k * 1.6).toFixed(1)}px)`);
+        break;
+      case "beat-shockwave":
+        parts.push(`contrast(${(1 + 0.22 * k).toFixed(2)})`, `saturate(${(1 + 0.28 * k).toFixed(2)})`);
+        break;
       default:
         break;
     }
   }
 
   return parts.length > 0 ? parts.join(" ") : "none";
+}
+
+export function createPresetPolygonMask(
+  shape: "rect" | "diamond" | "triangle" | "octagon"
+): PolygonMaskConfig {
+  switch (shape) {
+    case "diamond":
+      return {
+        enabled: true,
+        points: [
+          { x: 0.5, y: 0.08 },
+          { x: 0.9, y: 0.5 },
+          { x: 0.5, y: 0.92 },
+          { x: 0.1, y: 0.5 },
+        ],
+        featherPx: 4,
+        inverted: false,
+      };
+    case "triangle":
+      return {
+        enabled: true,
+        points: [
+          { x: 0.5, y: 0.1 },
+          { x: 0.9, y: 0.88 },
+          { x: 0.1, y: 0.88 },
+        ],
+        featherPx: 2,
+        inverted: false,
+      };
+    case "octagon":
+      return {
+        enabled: true,
+        points: [
+          { x: 0.3, y: 0.08 },
+          { x: 0.7, y: 0.08 },
+          { x: 0.92, y: 0.3 },
+          { x: 0.92, y: 0.7 },
+          { x: 0.7, y: 0.92 },
+          { x: 0.3, y: 0.92 },
+          { x: 0.08, y: 0.7 },
+          { x: 0.08, y: 0.3 },
+        ],
+        featherPx: 4,
+        inverted: false,
+      };
+    case "rect":
+    default:
+      return {
+        enabled: true,
+        points: [
+          { x: 0.12, y: 0.12 },
+          { x: 0.88, y: 0.12 },
+          { x: 0.88, y: 0.88 },
+          { x: 0.12, y: 0.88 },
+        ],
+        featherPx: 2,
+        inverted: false,
+      };
+  }
+}
+
+export function setClipPolygonMask(
+  project: EditAhProject,
+  clipId: string,
+  patch: Partial<PolygonMaskConfig> | null
+): EditAhProject {
+  const next = cloneForCreative(project);
+  const clip = findClipMut(next, clipId);
+  if (!clip || clip.kind === "audio") return project;
+
+  if (patch === null) {
+    delete clip.polygonMask;
+    return next;
+  }
+
+  const prev: PolygonMaskConfig = clip.polygonMask ?? {
+    enabled: false,
+    points: [],
+    featherPx: 2,
+    inverted: false,
+  };
+  const nextPoints = (patch.points ?? prev.points).map((p) => ({
+    x: Number(clamp(p.x, 0, 1).toFixed(4)),
+    y: Number(clamp(p.y, 0, 1).toFixed(4)),
+  }));
+
+  clip.polygonMask = {
+    enabled: Boolean(patch.enabled ?? prev.enabled),
+    points: nextPoints,
+    featherPx: Number(clamp(patch.featherPx ?? prev.featherPx, 0, 40).toFixed(1)),
+    inverted: Boolean(patch.inverted ?? prev.inverted),
+  };
+  return next;
+}
+
+export function updateProjectMasterEq(
+  project: EditAhProject,
+  patch: Partial<MasterGraphicEqConfig>
+): EditAhProject {
+  const next = cloneForCreative(project);
+  const prev: MasterGraphicEqConfig = next.settings.masterEq ?? {
+    enabled: false,
+    preAmpDb: 0,
+    bandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    activePresetId: "flat",
+  };
+  const bandsDb = Array.from({ length: 12 }, (_, idx) => {
+    const val = patch.bandsDb ? patch.bandsDb[idx] : prev.bandsDb[idx];
+    return Number(clamp(val ?? 0, -12, 12).toFixed(1));
+  });
+  next.settings.masterEq = {
+    enabled: Boolean(patch.enabled ?? prev.enabled),
+    preAmpDb: Number(clamp(patch.preAmpDb ?? prev.preAmpDb, -12, 12).toFixed(1)),
+    bandsDb,
+    activePresetId: patch.activePresetId ?? "custom",
+  };
+  return next;
+}
+
+export function applyMasterEqPreset(
+  project: EditAhProject,
+  presetId: MasterEqPresetId
+): EditAhProject {
+  const found = MASTER_EQ_PRESETS.find((p) => p.id === presetId);
+  if (!found) return project;
+  return updateProjectMasterEq(project, {
+    enabled: presetId !== "flat",
+    preAmpDb: found.preAmpDb,
+    bandsDb: [...found.bandsDb],
+    activePresetId: found.id,
+  });
+}
+
+/**
+ * Shared deterministic beat pulse evaluator (0..1) used identically by preview and FFmpeg export.
+ * Peaks at 1.0 on exact beat timestamps and falls off quadratically over windowSec.
+ * Falls back to a steady 120 BPM pulse only when no beat timestamps exist yet.
+ */
+export function evaluateBeatPulseAtSec(
+  timeSec: number,
+  beatTimesSec: number[],
+  windowSec = 0.14
+): number {
+  if (!beatTimesSec || beatTimesSec.length === 0) {
+    return Math.pow(Math.abs(Math.sin(Math.PI * 2 * timeSec)), 4);
+  }
+  const w = Math.max(0.03, windowSec);
+  let sum = 0;
+  for (let i = 0; i < beatTimesSec.length; i++) {
+    const dt = Math.abs(timeSec - beatTimesSec[i]);
+    if (dt < w) {
+      const lin = 1 - dt / w;
+      sum += lin * lin;
+    }
+  }
+  return Math.min(1, Math.max(0, sum));
 }

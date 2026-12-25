@@ -2,6 +2,8 @@ import {
   AudioRackConfig,
   AutoDuckingConfig,
   dbToLinear,
+  MASTER_EQ_FREQS,
+  MasterGraphicEqConfig,
   ticksToSeconds,
   TimelineClip,
 } from "@editah/core";
@@ -105,4 +107,22 @@ export function buildSidechainDuckFilter(cfg: AutoDuckingConfig): string {
   const thresholdLin = Math.min(1, Math.max(0.001, dbToLinear(cfg.thresholdDb)));
   const ratio = Math.min(20, Math.max(2, Number((Math.abs(cfg.duckAmountDb) * 0.75).toFixed(2))));
   return `sidechaincompress=threshold=${thresholdLin.toFixed(5)}:ratio=${ratio}:attack=${cfg.attackMs.toFixed(1)}:release=${cfg.releaseMs.toFixed(1)}:makeup=1:knee=2.828`;
+}
+
+/**
+ * Translates the 12-band Master Graphic EQ (32Hz..20kHz + Pre-Amp) into FFmpeg equalizer filters.
+ */
+export function buildMasterGraphicEqFilters(cfg: MasterGraphicEqConfig | undefined): string[] {
+  if (!cfg || !cfg.enabled) return [];
+  const filters: string[] = [];
+  if (Number.isFinite(cfg.preAmpDb) && Math.abs(cfg.preAmpDb) >= 0.05) {
+    filters.push(`volume=${dbToLinear(Math.min(12, Math.max(-12, cfg.preAmpDb))).toFixed(4)}`);
+  }
+  for (let i = 0; i < MASTER_EQ_FREQS.length; i++) {
+    const raw = cfg.bandsDb?.[i] ?? 0;
+    if (!Number.isFinite(raw) || Math.abs(raw) < 0.05) continue;
+    const gain = Math.min(12, Math.max(-12, raw));
+    filters.push(`equalizer=f=${MASTER_EQ_FREQS[i]}:t=q:w=1.40:g=${gain.toFixed(2)}`);
+  }
+  return filters;
 }

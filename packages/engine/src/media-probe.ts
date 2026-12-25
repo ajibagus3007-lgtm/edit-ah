@@ -36,7 +36,7 @@ function parseFraction(rate?: string): number | null {
 
 export function inferAssetKind(filePath: string, hasVideoStream: boolean, hasAudioStream: boolean): AssetKind {
   const ext = path.extname(filePath).toLowerCase();
-  if ([".png", ".jpg", ".jpeg", ".webp", ".bmp"].includes(ext)) return "image";
+  if ([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"].includes(ext)) return "image";
   if ([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"].includes(ext)) return "audio";
   if (hasVideoStream) return "video";
   if (hasAudioStream) return "audio";

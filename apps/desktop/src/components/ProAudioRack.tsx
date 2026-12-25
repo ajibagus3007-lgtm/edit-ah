@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   createDefaultAudioRack,
+  createDefaultMasterGraphicEq,
   EqBandConfig,
   ESSENTIAL_SOUND_PRESETS,
+  MASTER_EQ_FREQS,
+  MASTER_EQ_PRESETS,
+  MasterEqPresetId,
 } from "@editah/core";
 import { ChevronDown, ChevronRight, Headphones, RotateCcw } from "lucide-react";
 import { AudioTelemetry, webAudioEngine } from "../audio/webAudioEngine";
@@ -74,6 +78,9 @@ export function ProAudioRack() {
   const setSelectedAudioTrackId = useEditorStore((s) => s.setSelectedAudioTrackId);
   const updateAudioRack = useEditorStore((s) => s.updateAudioRack);
   const applySoundPreset = useEditorStore((s) => s.applySoundPreset);
+  const updateMasterEq = useEditorStore((s) => s.updateMasterEq);
+  const applyMasterEqPresetAction = useEditorStore((s) => s.applyMasterEqPresetAction);
+  const masterEq = project.settings.masterEq ?? createDefaultMasterGraphicEq();
 
   const audioTracks = project.tracks.filter((t) => t.kind === "audio");
   const activeTrack =
@@ -852,6 +859,145 @@ export function ProAudioRack() {
             </div>
           </div>
         )}
+      </div>
+
+      {/* 12-Band Master Graphic EQ (16 Presets, Live Web Audio + FFmpeg Export) */}
+      <div
+        data-testid="master-12band-eq-card"
+        className="rounded-lg border p-2.5 space-y-2"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border)" }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <label className="flex items-center gap-1.5 text-[11px] font-bold">
+            <input
+              type="checkbox"
+              data-testid="master-eq-enable-toggle"
+              checked={masterEq.enabled}
+              onChange={(e) => updateMasterEq({ enabled: e.target.checked })}
+              className="h-3.5 w-3.5 accent-[var(--accent)]"
+            />
+            <span>12-Band Master EQ</span>
+          </label>
+          <button
+            type="button"
+            onClick={() => applyMasterEqPresetAction("flat")}
+            className="text-[10px] font-semibold hover:underline"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Reset
+          </button>
+        </div>
+
+        <select
+          data-testid="master-eq-preset-select"
+          aria-label="Preset 12-band Master EQ"
+          value={masterEq.activePresetId === "custom" ? "" : masterEq.activePresetId}
+          onChange={(e) => {
+            if (e.target.value) applyMasterEqPresetAction(e.target.value as MasterEqPresetId);
+          }}
+          className="h-7 w-full rounded border px-2 text-[11px]"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            borderColor: "var(--border)",
+            color: "var(--text-primary)",
+          }}
+        >
+          <option value="" disabled>
+            Custom EQ
+          </option>
+          {MASTER_EQ_PRESETS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+
+        <div className="flex flex-wrap gap-1">
+          {(["flat", "bass-boost", "vocal", "club-remix", "podcast-pro", "lofi", "karaoke"] as MasterEqPresetId[]).map(
+            (pid) => {
+              const p = MASTER_EQ_PRESETS.find((x) => x.id === pid);
+              if (!p) return null;
+              const active = masterEq.activePresetId === pid;
+              return (
+                <button
+                  key={pid}
+                  type="button"
+                  onClick={() => applyMasterEqPresetAction(pid)}
+                  className="rounded px-1.5 py-0.5 text-[9px] font-semibold"
+                  style={{
+                    backgroundColor: active ? "var(--accent-soft)" : "var(--bg-app)",
+                    color: active ? "var(--accent)" : "var(--text-secondary)",
+                    border: `1px solid ${active ? "var(--accent)" : "var(--border)"}`,
+                  }}
+                >
+                  {p.name}
+                </button>
+              );
+            }
+          )}
+        </div>
+
+        <div className="space-y-0.5 text-[10px]">
+          <div className="flex justify-between font-mono tabular-nums">
+            <span style={{ color: "var(--text-muted)" }}>Pre-Amp Gain</span>
+            <span>{masterEq.preAmpDb > 0 ? `+${masterEq.preAmpDb}` : masterEq.preAmpDb} dB</span>
+          </div>
+          <input
+            type="range"
+            min={-12}
+            max={12}
+            step={0.5}
+            value={masterEq.preAmpDb}
+            onChange={(e) =>
+              updateMasterEq({
+                enabled: true,
+                preAmpDb: Number(e.target.value),
+                activePresetId: "custom",
+              })
+            }
+            className="w-full accent-[var(--accent)]"
+          />
+        </div>
+
+        <div className="grid grid-cols-6 gap-1 pt-0.5">
+          {MASTER_EQ_FREQS.map((freq, idx) => {
+            const val = masterEq.bandsDb[idx] ?? 0;
+            const lbl = freq >= 1000 ? `${freq / 1000}K` : `${freq}`;
+            return (
+              <div key={freq} className="flex flex-col items-center gap-0.5">
+                <span className="font-mono text-[8px] tabular-nums" style={{ color: val !== 0 ? "var(--accent)" : "var(--text-muted)" }}>
+                  {val > 0 ? `+${val}` : val}
+                </span>
+                <input
+                  type="range"
+                  aria-label={`EQ ${lbl} Hz`}
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  value={val}
+                  onChange={(e) => {
+                    const nextBands = [...masterEq.bandsDb];
+                    nextBands[idx] = Number(e.target.value);
+                    updateMasterEq({
+                      enabled: true,
+                      bandsDb: nextBands,
+                      activePresetId: "custom",
+                    });
+                  }}
+                  style={{
+                    writingMode: "vertical-lr",
+                    direction: "rtl",
+                    height: "54px",
+                  }}
+                  className="w-4 accent-[var(--accent)]"
+                />
+                <span className="font-mono text-[8px]" style={{ color: "var(--text-secondary)" }}>
+                  {lbl}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Master Peak / LUFS Meter Footer */}

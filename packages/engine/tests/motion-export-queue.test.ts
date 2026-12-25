@@ -7,6 +7,7 @@ import {
   addGraphicOverlay,
   createDefaultProject,
   secondsToTicks,
+  updateClipProperties,
   upsertClipTransformKeyframe,
 } from "@editah/core";
 import {
@@ -128,4 +129,50 @@ describe("@editah/engine Task 1C+1D — keyframes, overlays, atomic export & can
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  it("exports real MP4 with zoom-out/zoom-in scale (0.6->1.3), rotate, opacity(T), ease-in-out, blur-bg & flipH", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "editah-fase2-kf-"));
+    try {
+      const hw = await probeHardwareCapabilities();
+      const samplePath = path.join(tmpDir, "src.mp4");
+      const outPath = path.join(tmpDir, "fase2-out.mp4");
+      await generateSampleTalkingClip(samplePath, hw.bestEncoder, 2);
+      const asset = await probeMediaFile(samplePath, "src-f2", "src.mp4");
+
+      let project = addAssetToTimeline(createDefaultProject("Fase 2 Parity"), asset).project;
+      const vClipId = project.tracks.find((t) => t.role === "main")!.clips[0].id;
+      project = updateClipProperties(project, vClipId, {
+        transform: { fitMode: "blur-bg", flipH: true, flipV: false },
+      });
+      project = upsertClipTransformKeyframe(
+        project,
+        vClipId,
+        0,
+        { x: -0.1, y: -0.05, scale: 0.6, rotation: -15, opacity: 0.4 },
+        "linear"
+      );
+      project = upsertClipTransformKeyframe(
+        project,
+        vClipId,
+        secondsToTicks(1.8),
+        { x: 0.1, y: 0.05, scale: 1.3, rotation: 15, opacity: 1.0 },
+        "ease-in-out"
+      );
+
+      const res = await exportProjectToMp4({
+        project,
+        request: { resolution: "720p", fps: 30, preferredEncoder: hw.bestEncoder },
+        assetPaths: { [asset.id]: samplePath },
+        outputPath: outPath,
+        encoder: hw.bestEncoder,
+      });
+
+      expect(res.verified).toBe(true);
+      expect(res.durationDeltaSec).toBeLessThanOrEqual(0.35);
+      const st = await fs.stat(outPath);
+      expect(st.size).toBeGreaterThan(10_000);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  }, 45_000);
 });

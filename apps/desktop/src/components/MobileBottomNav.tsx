@@ -1,9 +1,8 @@
 import React from "react";
 import {
-  FolderOpen,
-  Scissors,
-  Settings2,
-  Sparkles,
+  Film,
+  Layers,
+  SlidersHorizontal,
   Type,
   Volume2,
 } from "lucide-react";
@@ -20,12 +19,11 @@ const ITEMS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: "media", label: "Media", icon: FolderOpen },
-  { id: "roughcut", label: "Cut", icon: Scissors },
-  { id: "captions", label: "Teks", icon: Type },
-  { id: "creative", label: "Efek", icon: Sparkles },
-  { id: "audio", label: "Audio", icon: Volume2 },
-  { id: "project", label: "Set", icon: Settings2 },
+  { id: "footage", label: "Footage", icon: Film },
+  { id: "text", label: "Teks", icon: Type },
+  { id: "visual", label: "Visual", icon: Layers },
+  { id: "audio", label: "Suara", icon: Volume2 },
+  { id: "render", label: "Render", icon: SlidersHorizontal },
 ];
 
 /**
@@ -48,7 +46,7 @@ export function MobileBottomNav({
         paddingBottom: "max(4px, env(safe-area-inset-bottom))",
       }}
     >
-      <div className="grid grid-cols-6 gap-0.5">
+      <div className="grid grid-cols-5 gap-0.5">
         {ITEMS.map((item) => {
           const Icon = item.icon;
           const active = sheetOpen && activeTab === item.id;

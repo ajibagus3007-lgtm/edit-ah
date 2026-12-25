@@ -6,4 +6,7 @@ export * from "./rough-cut.js";
 export * from "./captions.js";
 export * from "./creative-ops.js";
 export * from "./motion-keyframes.js";
+export * from "./overlay-stickers.js";
+export * from "./spectrum-particles.js";
 export * from "./motion-broll.js";
+export * from "./edl-export.js";

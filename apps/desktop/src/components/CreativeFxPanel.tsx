@@ -2,24 +2,30 @@ import React, { useRef, useState } from "react";
 import {
   COLOR_LOOK_PRESETS,
   ColorLookId,
+  computeTimelineDurationTicks,
   createDefaultChromaKey,
   createDefaultColorGrade,
   createDefaultMotion,
   createDefaultVideoFx,
   getDefaultSfxIdForTransition,
   MOTION_PRESET_CATALOG,
+  PARTICLE_PRESET_CATALOG,
+  secondsToTicks,
+  SPECTRUM_PRESET_CATALOG,
+  ticksToSeconds,
   TimelineClip,
   TRANSITION_CATALOG,
   TransitionCategory,
   TransitionType,
   VIDEO_FX_CATALOG,
 } from "@editah/core";
-import { Film, Layers, Palette, Sparkles, Upload, Volume2, Wand2 } from "lucide-react";
-import { uploadCubeLut } from "../api/engineClient";
+import { Activity, Film, Layers, Palette, Snowflake, Sparkles, Trash2, Upload, Volume2, Wand2 } from "lucide-react";
+import { uploadCubeLut, uploadMediaFile } from "../api/engineClient";
 import { useEditorStore } from "../store/useEditorStore";
+import { ColorCurveEditor } from "./ColorCurveEditor";
 import { CreatorStylesAndPolishTab, MotionBrollTab } from "./MotionBrollPanel";
 
-type FxSubTab = "transitions" | "fx" | "color" | "broll" | "gaya";
+type FxSubTab = "transitions" | "fx" | "color" | "broll" | "gaya" | "spectrum" | "particles";
 
 export function CreativeFxPanel() {
   const project = useEditorStore((s) => s.history.present);
@@ -35,6 +41,13 @@ export function CreativeFxPanel() {
   const applyClipMotion = useEditorStore((s) => s.applyClipMotion);
   const applyClipChroma = useEditorStore((s) => s.applyClipChroma);
   const registerCustomLut = useEditorStore((s) => s.registerCustomLut);
+  const addSpectrum = useEditorStore((s) => s.addSpectrum);
+  const updateSpectrum = useEditorStore((s) => s.updateSpectrum);
+  const removeSpectrum = useEditorStore((s) => s.removeSpectrum);
+  const addParticle = useEditorStore((s) => s.addParticle);
+  const updateParticle = useEditorStore((s) => s.updateParticle);
+  const removeParticle = useEditorStore((s) => s.removeParticle);
+  const importAsset = useEditorStore((s) => s.importAsset);
   const setToast = useEditorStore((s) => s.setToast);
 
   const [subTab, setSubTab] = useState<FxSubTab>("transitions");
@@ -45,7 +58,9 @@ export function CreativeFxPanel() {
   const [autoSfxEnabled, setAutoSfxEnabled] = useState(true);
   const [sfxOverride, setSfxOverride] = useState<string>("auto");
   const [busy, setBusy] = useState(false);
+  const [logoTargetId, setLogoTargetId] = useState<string | null>(null);
   const lutInputRef = useRef<HTMLInputElement>(null);
+  const specLogoInputRef = useRef<HTMLInputElement>(null);
 
   const effectiveSfxId =
     sfxOverride === "auto" ? getDefaultSfxIdForTransition(selectedTransition) : sfxOverride;
@@ -92,7 +107,7 @@ export function CreativeFxPanel() {
 
   const subTabBar = (
     <div
-      className="grid grid-cols-5 gap-0.5 rounded-md border p-0.5"
+      className="grid grid-cols-4 gap-0.5 rounded-md border p-0.5"
       style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border)" }}
     >
       {(
@@ -102,6 +117,8 @@ export function CreativeFxPanel() {
           { id: "color" as const, label: "Warna", icon: Palette },
           { id: "broll" as const, label: "B-Roll", icon: Film },
           { id: "gaya" as const, label: "Gaya", icon: Wand2 },
+          { id: "spectrum" as const, label: "Spectrum", icon: Activity },
+          { id: "particles" as const, label: "Partikel", icon: Snowflake },
         ]
       ).map((item) => {
         const Icon = item.icon;
@@ -112,7 +129,7 @@ export function CreativeFxPanel() {
             type="button"
             data-testid={`fx-subtab-${item.id}`}
             onClick={() => setSubTab(item.id)}
-            className="flex h-10 flex-col items-center justify-center gap-0.5 rounded text-[9px] font-semibold transition-colors"
+            className="flex h-9 flex-col items-center justify-center gap-0.5 rounded text-[9px] font-semibold transition-colors"
             style={{
               backgroundColor: active ? "var(--accent-soft)" : "transparent",
               color: active ? "var(--accent)" : "var(--text-secondary)",
@@ -175,6 +192,382 @@ export function CreativeFxPanel() {
 
       {subTab === "broll" && <MotionBrollTab />}
       {subTab === "gaya" && <CreatorStylesAndPolishTab />}
+
+      {subTab === "spectrum" && (
+        <div data-testid="spectrum-panel" className="space-y-2.5">
+          <input
+            ref={specLogoInputRef}
+            type="file"
+            accept=".png,.webp,.jpg,.jpeg,image/png,image/webp,image/jpeg"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file || !logoTargetId) return;
+              try {
+                const { asset, peaks } = await uploadMediaFile(file);
+                importAsset(asset, peaks, false);
+                updateSpectrum(logoTargetId, { centerLogoAssetId: asset.id });
+                setToast({ kind: "success", text: `Logo "${asset.name}" dipasang di tengah spectrum.` });
+              } catch (err) {
+                setToast({
+                  kind: "error",
+                  text: err instanceof Error ? err.message : "Gagal unggah logo.",
+                });
+              } finally {
+                setLogoTargetId(null);
+              }
+            }}
+          />
+          <p className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+            16 preset audio visualizer reaktif FFT (preview 60 FPS + render native FFmpeg).
+          </p>
+          <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-0.5">
+            {SPECTRUM_PRESET_CATALOG.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                data-testid={`spectrum-preset-${p.id}`}
+                onClick={() => {
+                  const totalSec = ticksToSeconds(computeTimelineDurationTicks(project));
+                  const defaultDur = totalSec > 1 ? Math.max(2, Math.min(12, totalSec)) : 6;
+                  addSpectrum({
+                    presetId: p.id,
+                    label: p.name,
+                    startTicks: playheadTicks,
+                    durationTicks: secondsToTicks(defaultDur),
+                    x: 0,
+                    y: p.defaultY,
+                    widthPct: p.defaultWidthPct,
+                    heightPct: p.defaultHeightPct,
+                    primaryColor: p.primaryColor,
+                    secondaryColor: p.secondaryColor,
+                    opacity: 0.95,
+                    sensitivity: 1.0,
+                    barCount: p.defaultBarCount,
+                  });
+                  setToast({ kind: "success", text: `Visualizer "${p.name}" ditambahkan.` });
+                }}
+                className="flex flex-col items-start gap-1 rounded-md border p-2 text-left hover:border-[var(--accent)]"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                <div className="flex w-full items-center justify-between gap-1">
+                  <span
+                    className="h-2 w-8 rounded-full"
+                    style={{
+                      background: `linear-gradient(90deg, ${p.primaryColor}, ${p.secondaryColor})`,
+                    }}
+                  />
+                  {p.supportsLogo && (
+                    <span className="text-[8px] font-bold" style={{ color: "var(--accent)" }}>
+                      +logo
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] font-semibold truncate w-full">{p.name}</span>
+              </button>
+            ))}
+          </div>
+
+          {(project.spectrumLayers ?? []).length > 0 && (
+            <div className="space-y-2 border-t pt-2" style={{ borderColor: "var(--border)" }}>
+              <span className="block text-[10px] font-bold">
+                Spectrum Aktif ({(project.spectrumLayers ?? []).length})
+              </span>
+              {(project.spectrumLayers ?? []).map((spec) => {
+                const meta = SPECTRUM_PRESET_CATALOG.find((p) => p.id === spec.presetId);
+                return (
+                  <div
+                    key={spec.id}
+                    className="rounded border p-2 space-y-1.5 text-[10px]"
+                    style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border)" }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold truncate">{spec.label}</span>
+                      <button
+                        type="button"
+                        aria-label="Hapus spectrum"
+                        onClick={() => removeSpectrum(spec.id)}
+                        style={{ color: "var(--danger)" }}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 items-center">
+                      <label className="flex items-center gap-1">
+                        <span style={{ color: "var(--text-muted)" }}>C1</span>
+                        <input
+                          type="color"
+                          value={spec.primaryColor}
+                          onChange={(e) => updateSpectrum(spec.id, { primaryColor: e.target.value })}
+                          className="h-5 w-6 rounded border-0 bg-transparent p-0"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1">
+                        <span style={{ color: "var(--text-muted)" }}>C2</span>
+                        <input
+                          type="color"
+                          value={spec.secondaryColor}
+                          onChange={(e) => updateSpectrum(spec.id, { secondaryColor: e.target.value })}
+                          className="h-5 w-6 rounded border-0 bg-transparent p-0"
+                        />
+                      </label>
+                      <input
+                        type="number"
+                        aria-label="Durasi spectrum (detik)"
+                        min={1}
+                        max={120}
+                        step={0.5}
+                        value={Number(ticksToSeconds(spec.durationTicks).toFixed(1))}
+                        onChange={(e) =>
+                          updateSpectrum(spec.id, {
+                            durationTicks: secondsToTicks(Math.max(1, Number(e.target.value) || 4)),
+                          })
+                        }
+                        className="h-6 rounded border px-1 font-mono text-[10px]"
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-[9px]">
+                      <label className="flex items-center gap-1">
+                        <span style={{ color: "var(--text-muted)" }}>Y</span>
+                        <input
+                          type="range"
+                          min={-0.8}
+                          max={0.8}
+                          step={0.05}
+                          value={spec.y}
+                          onChange={(e) => updateSpectrum(spec.id, { y: Number(e.target.value) })}
+                          className="flex-1 accent-[var(--accent)]"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1">
+                        <span style={{ color: "var(--text-muted)" }}>Lbr</span>
+                        <input
+                          type="range"
+                          min={20}
+                          max={100}
+                          step={2}
+                          value={spec.widthPct}
+                          onChange={(e) => updateSpectrum(spec.id, { widthPct: Number(e.target.value) })}
+                          className="flex-1 accent-[var(--accent)]"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1">
+                        <span style={{ color: "var(--text-muted)" }}>Tgg</span>
+                        <input
+                          type="range"
+                          min={10}
+                          max={70}
+                          step={2}
+                          value={spec.heightPct}
+                          onChange={(e) => updateSpectrum(spec.id, { heightPct: Number(e.target.value) })}
+                          className="flex-1 accent-[var(--accent)]"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1">
+                        <span style={{ color: "var(--text-muted)" }}>Sens</span>
+                        <input
+                          type="range"
+                          min={0.4}
+                          max={2.5}
+                          step={0.1}
+                          value={spec.sensitivity}
+                          onChange={(e) => updateSpectrum(spec.id, { sensitivity: Number(e.target.value) })}
+                          className="flex-1 accent-[var(--accent)]"
+                        />
+                      </label>
+                    </div>
+                    {meta?.supportsLogo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogoTargetId(spec.id);
+                          specLogoInputRef.current?.click();
+                        }}
+                        className="flex h-6 w-full items-center justify-center gap-1 rounded border text-[9px] font-semibold hover:bg-[var(--bg-hover)]"
+                        style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+                      >
+                        <Upload className="h-2.5 w-2.5" />
+                        <span>{spec.centerLogoAssetId ? "Ganti Logo Tengah" : "Upload Logo Tengah"}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === "particles" && (
+        <div data-testid="particles-panel" className="space-y-2.5">
+          <p className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+            20 preset partikel loop mulus (preview Canvas2D + alpha `.mov` di export FFmpeg).
+          </p>
+          <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-0.5">
+            {PARTICLE_PRESET_CATALOG.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                data-testid={`particle-preset-${p.id}`}
+                onClick={() => {
+                  const totalSec = ticksToSeconds(computeTimelineDurationTicks(project));
+                  const defaultDur = totalSec > 1 ? Math.max(2, Math.min(12, totalSec)) : 6;
+                  addParticle({
+                    presetId: p.id,
+                    label: p.name,
+                    startTicks: playheadTicks,
+                    durationTicks: secondsToTicks(defaultDur),
+                    density: 1.0,
+                    speed: 1.0,
+                    size: 1.0,
+                    opacity: 0.85,
+                  });
+                  setToast({ kind: "success", text: `Partikel "${p.name}" ditambahkan.` });
+                }}
+                className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-left hover:border-[var(--accent)]"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                <span
+                  className="h-3 w-3 shrink-0 rounded-full border border-white/25"
+                  style={{ backgroundColor: p.colors[0] }}
+                />
+                <span className="text-[10px] font-semibold truncate">{p.name}</span>
+              </button>
+            ))}
+          </div>
+
+          {(project.particleLayers ?? []).length > 0 && (
+            <div className="space-y-2 border-t pt-2" style={{ borderColor: "var(--border)" }}>
+              <span className="block text-[10px] font-bold">
+                Partikel Aktif ({(project.particleLayers ?? []).length})
+              </span>
+              {(project.particleLayers ?? []).map((ptcl) => (
+                <div
+                  key={ptcl.id}
+                  className="rounded border p-2 space-y-1.5 text-[10px]"
+                  style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border)" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold truncate">{ptcl.label}</span>
+                    <button
+                      type="button"
+                      aria-label="Hapus partikel"
+                      onClick={() => removeParticle(ptcl.id)}
+                      style={{ color: "var(--danger)" }}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[9px]">
+                    <label className="flex items-center gap-1">
+                      <span style={{ color: "var(--text-muted)" }}>Padat</span>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={2.0}
+                        step={0.1}
+                        value={ptcl.density}
+                        onChange={(e) => updateParticle(ptcl.id, { density: Number(e.target.value) })}
+                        className="flex-1 accent-[var(--accent)]"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <span style={{ color: "var(--text-muted)" }}>Cpt</span>
+                      <input
+                        type="range"
+                        min={0.3}
+                        max={2.5}
+                        step={0.1}
+                        value={ptcl.speed}
+                        onChange={(e) => updateParticle(ptcl.id, { speed: Number(e.target.value) })}
+                        className="flex-1 accent-[var(--accent)]"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <span style={{ color: "var(--text-muted)" }}>Ukr</span>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={2.2}
+                        step={0.1}
+                        value={ptcl.size}
+                        onChange={(e) => updateParticle(ptcl.id, { size: Number(e.target.value) })}
+                        className="flex-1 accent-[var(--accent)]"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <span style={{ color: "var(--text-muted)" }}>Opac</span>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={ptcl.opacity}
+                        onChange={(e) => updateParticle(ptcl.id, { opacity: Number(e.target.value) })}
+                        className="flex-1 accent-[var(--accent)]"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[9px]">
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(ptcl.colorOverride)}
+                        onChange={(e) =>
+                          updateParticle(ptcl.id, {
+                            colorOverride: e.target.checked ? "#FFFFFF" : undefined,
+                          })
+                        }
+                        className="h-3 w-3 accent-[var(--accent)]"
+                      />
+                      <span style={{ color: "var(--text-muted)" }}>Warna kustom</span>
+                    </label>
+                    {ptcl.colorOverride && (
+                      <input
+                        type="color"
+                        value={ptcl.colorOverride}
+                        onChange={(e) => updateParticle(ptcl.id, { colorOverride: e.target.value })}
+                        className="h-5 w-6 rounded border-0 bg-transparent p-0"
+                      />
+                    )}
+                    <input
+                      type="number"
+                      aria-label="Durasi partikel (detik)"
+                      min={1}
+                      max={120}
+                      step={0.5}
+                      value={Number(ticksToSeconds(ptcl.durationTicks).toFixed(1))}
+                      onChange={(e) =>
+                        updateParticle(ptcl.id, {
+                          durationTicks: secondsToTicks(Math.max(1, Number(e.target.value) || 4)),
+                        })
+                      }
+                      className="h-6 w-14 rounded border px-1 font-mono text-[10px]"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border)",
+                        color: "var(--text-primary)",
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Target clip pill */}
       {isClipDependent && targetClip && (
@@ -451,10 +844,21 @@ export function CreativeFxPanel() {
                     }}
                   >
                     <span
-                      className="text-[11px] font-semibold"
+                      className="flex w-full items-center justify-between gap-1 text-[11px] font-semibold"
                       style={{ color: active ? "var(--accent)" : "var(--text-primary)" }}
                     >
-                      {item.name}
+                      <span className="truncate">{item.name}</span>
+                      {item.id.startsWith("beat-") && (
+                        <span
+                          className="shrink-0 rounded px-1 text-[8px] font-bold"
+                          style={{
+                            backgroundColor: "var(--warning-soft)",
+                            color: "var(--warning)",
+                          }}
+                        >
+                          Beat
+                        </span>
+                      )}
                     </span>
                     <span className="truncate w-full text-[9px]" style={{ color: "var(--text-muted)" }}>
                       {item.description}
@@ -626,6 +1030,8 @@ export function CreativeFxPanel() {
               </div>
             ))}
           </div>
+
+          <ColorCurveEditor clip={targetClip} />
 
           <div
             className="rounded-lg border p-2.5 space-y-2 text-[11px]"

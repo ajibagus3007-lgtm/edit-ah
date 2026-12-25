@@ -177,13 +177,25 @@ export function getMediaStreamUrl(
   return `${base}?v=orig`;
 }
 
+export function getMediaAudioStreamUrl(
+  assetId: string,
+  audioRev?: number
+): string {
+  const base = `/api/media/stream/${encodeURIComponent(assetId)}`;
+  if (audioRev && audioRev > 0) return `${base}?v=audio&rev=${audioRev}`;
+  return `${base}?v=audio`;
+}
+
 export async function fetchProxyStatuses(): Promise<
-  Record<string, { proxyReady: boolean; proxyRev: number }>
+  Record<string, { proxyReady: boolean; proxyRev: number; audioReady?: boolean; audioRev?: number }>
 > {
   const res = await fetch("/api/media/proxy-status");
   if (!res.ok) return {};
   const data = (await res.json()) as {
-    statuses: Record<string, { proxyReady: boolean; proxyRev: number }>;
+    statuses: Record<
+      string,
+      { proxyReady: boolean; proxyRev: number; audioReady?: boolean; audioRev?: number }
+    >;
   };
   return data.statuses ?? {};
 }
@@ -312,11 +324,12 @@ export async function fetchTranscriptionStatus(): Promise<TranscriptionStatus> {
 
 export async function analyzeAssetTranscript(params: {
   assetId: string;
-  mode?: "whisper-local" | "vad-sample" | "vad-script" | "srt-import";
+  mode?: "whisper-local" | "vad-sample" | "vad-script" | "srt-import" | "lrc-import";
   modelId?: WhisperModelId;
   language?: "id" | "en" | "auto";
   scriptText?: string;
   srtText?: string;
+  lrcText?: string;
   silenceThresholdDb?: number;
   minSilenceMs?: number;
 }): Promise<AssetTranscript> {
@@ -386,6 +399,22 @@ export async function uploadLocalFont(file: File): Promise<CustomFontRecord> {
 
 export function getCustomFontFileUrl(fileName: string): string {
   return `/api/fonts/file/${encodeURIComponent(fileName)}`;
+}
+
+export async function exportTimelineHandoff(
+  project: EditAhProject,
+  format: "edl" | "fcpxml"
+): Promise<{ fileName: string; mimeType: string; content: string }> {
+  const res = await fetch("/api/timeline/export-handoff", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project, format }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Gagal mengekspor timeline ke software lain.");
+  }
+  return (await res.json()) as { fileName: string; mimeType: string; content: string };
 }
 
 export async function exportCaptionsFile(
@@ -498,4 +527,21 @@ export async function importPortableProject(
     manifest?: EditAhPackageManifest;
     missingAssetIds?: string[];
   };
+}
+
+export async function captureFreezeFrame(
+  assetId: string,
+  timeSec: number,
+  label?: string
+): Promise<{ asset: MediaAsset }> {
+  const res = await fetch("/api/media/freeze-frame", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ assetId, timeSec, label }),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error ?? "Gagal menangkap freeze frame.");
+  }
+  return (await res.json()) as { asset: MediaAsset };
 }
